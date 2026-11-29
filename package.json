@@ -4,7 +4,8 @@
   "description": "Stremio LIVE football aggregator",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "postinstall": "node scripts/build-league-heroes.js"
   },
   "engines": {
     "node": ">=18"
