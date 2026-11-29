@@ -2385,7 +2385,9 @@ app.get("/artwork/hero-preview-v4.jpg",async(req,res)=>{
         const [rawLeague,home,away,photo]=await Promise.all([premiumHeroLogo("leagues",135),premiumHeroLogo("teams",895),premiumHeroLogo("teams",496),downloadArtwork(premiumStadiumUrl)]);
         // Crop the emblem above the original small dark wordmark; render the wordmark cleanly.
         const m=await sharp(rawLeague).metadata();
-        const league=await sharp(rawLeague).extract({left:0,top:0,width:m.width,height:Math.round(m.height*.70)}).trim({background:"#00000000",threshold:12}).png().toBuffer();
+        const emblem=await sharp(rawLeague).extract({left:0,top:0,width:m.width,height:Math.max(1,Math.floor(m.height*.70))}).png().toBuffer();
+        let league=emblem;
+        try{league=await sharp(emblem).trim({background:"#00000000",threshold:12}).png().toBuffer();}catch{}
         const stadium=await sharp(photo,{limitInputPixels:12000000}).resize(1920,1080,{fit:"cover"}).grayscale().jpeg({quality:86}).toBuffer();
         const svg=await premiumPhotoSvg(league,home,away,stadium);
         premiumPhotoCache=await sharp(svg,{limitInputPixels:4000000}).jpeg({quality:92,chromaSubsampling:"4:4:4"}).toBuffer();
