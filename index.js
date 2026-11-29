@@ -2536,8 +2536,6 @@ function eventToMeta(event) {
     poster: artworkForMeta(event),
 
     posterShape: "poster",
-    // Include hero in the catalog too, allowing supporting clients to prefetch.
-    background: leagueHeroForEvent(event),
 
     description:
       event.description ||
@@ -2858,7 +2856,9 @@ app.get(
       res.json({
 
         meta: {
-          ...eventToMeta(event)
+          ...eventToMeta(event),
+          // HERO background is exclusively for the detail view, not catalog posters.
+          background: leagueHeroForEvent(event)
         }
       });
 
