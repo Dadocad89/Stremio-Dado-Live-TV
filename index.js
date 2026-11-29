@@ -2474,8 +2474,11 @@ app.get(
       }
       res.json({
 
-        meta:
-          eventToMeta(event)
+        meta: {
+          ...eventToMeta(event),
+          // Hero artwork is detail-only: catalog posters must remain unchanged.
+          background: leagueHeroForEvent(event)
+        }
       });
 
 
