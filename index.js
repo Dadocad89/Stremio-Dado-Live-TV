@@ -2292,8 +2292,8 @@ try{
  if(fs.existsSync(file)){
   if(fs.statSync(file).size>25000000)throw Error("Artwork pack too large");
   const pack=JSON.parse(fs.readFileSync(file,"utf8"));
-  if(pack.version!==1||!pack.images||Object.keys(pack.images).length!==Object.keys(heroLeagues).length)throw Error("Invalid artwork pack");
-  for(const id of Object.keys(heroLeagues)){
+  if(pack.version!==1||!pack.images||Object.keys(pack.images).length<1||Object.keys(pack.images).some(id=>!Object.prototype.hasOwnProperty.call(heroLeagues,id)))throw Error("Invalid artwork pack");
+  for(const id of Object.keys(pack.images)){
    const raw=pack.images[id];
    if(typeof raw!=="string"||raw.length>2000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))throw Error("Invalid image "+id);
    const img=Buffer.from(raw,"base64");
