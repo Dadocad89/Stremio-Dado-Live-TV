@@ -666,7 +666,8 @@ function heroCompetitionCandidates(meta) {
     if (Array.isArray(value)) return value.slice(0,20).flatMap(v=>collect(v,depth+1));
     if (typeof value==="object") return [value.name,value.title,value.label].flatMap(v=>collect(v,depth+1));
     if (typeof value!=="string") return [];
-    const lines=value.slice(0,1200).split(/[\n\r|:;]+/);
+    const bounded=value.slice(0,1200);
+    const lines=[bounded,...bounded.split(/[\n\r|:;]+/)];
     return lines.flatMap(line=>{
       const id=heroCompetitionId(line);
       return id?[id]:[];
