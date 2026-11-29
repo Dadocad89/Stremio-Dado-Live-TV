@@ -1290,6 +1290,7 @@ function eventKey(name = "") {
 
 
 async function getCatalogEvents(sport = 'football') {
+  if(sport==='football')void refreshHeroCalendar().catch(()=>{});
 
   const all =
     await getProviderEvents(sport);
@@ -2202,19 +2203,114 @@ function heroCompetitionId(value) {
   if(/\b(?:brazil|brasil|ecuador|brasileiro)\b/.test(label))return null;
   return aliases.find(([pattern])=>pattern.test(label))?.[1]||null;
 }
+// Public fixture metadata only, independent of stream providers. ESPN's
+// scoreboard is undocumented; failures must never block the catalog.
+const heroCalendarLeagues=Object.freeze({
+  "eng.1":39,"ger.1":78,"ita.1":135,"ita.2":136,"ita.coppa_italia":137,
+  "esp.1":140,"fra.1":61,"ned.1":88,"uefa.europa.conf":848,
+  "uefa.champions":2,"uefa.europa":3,"por.1":94,
+  "fifa.world":1,"uefa.nations":5,"conmebol.america":9,
+  "conmebol.libertadores":13,"conmebol.sudamericana":11
+});
+const heroCalendarCache=new Map();
+let heroCalendarPending=null,heroCalendarNext=0;
+function calendarTeamKey(value){
+  const key=heroTeamKey(value);
+  const aliases={
+    "atalanta bc":"atalanta","atalanta bergamasca":"atalanta","hellas verona":"verona",
+    "us lecce":"lecce","lecce us":"lecce","cagliari calcio":"cagliari",
+    "milan ac":"milan","associazione calcio milan":"milan",
+    "juventus turin":"juventus","juventus fc":"juventus",
+    "internazionale milano":"inter","inter milano":"inter",
+    "real sociedad san sebastian":"real sociedad","sevilla fc":"sevilla",
+    "as monaco":"monaco","olympique lyonnais":"lyon",
+    "borussia dortmund":"borussia dortmund","bayer leverkusen":"bayer leverkusen",
+    "psv eindhoven":"psv","ajax amsterdam":"ajax","feyenoord rotterdam":"feyenoord"
+  };
+  return aliases[key]||key;
+}
+function calendarPair(a,b){
+  return a&&b&&a!==b?[a,b].sort().join("|"):"";
+}
+function calendarEventKeys(fixture){
+  const sides=fixture?.competitions?.[0]?.competitors;
+  if(!Array.isArray(sides)||sides.length!==2)return [];
+  const names=sides.map(side=>{
+    const t=side.team||{};
+    return [...new Set([t.displayName,t.shortDisplayName,t.name]
+      .filter(v=>typeof v==="string"&&v.trim()).map(calendarTeamKey).filter(Boolean))];
+  });
+  return [...new Set(names[0].flatMap(a=>names[1].map(b=>calendarPair(a,b))).filter(Boolean))];
+}
+function refreshHeroCalendar(){
+  if(heroCalendarPending)return heroCalendarPending;
+  if(Date.now()<heroCalendarNext)return Promise.resolve();
+  const now=Date.now(),day=86400000;
+  const dates=dayKey(now-day)+"-"+dayKey(now+3*day);
+  heroCalendarNext=now+60000;
+  const jobs=Object.entries(heroCalendarLeagues);
+  const work=(async()=>{
+    let succeeded=0,fixtures=0;
+    for(let i=0;i<jobs.length;i+=6){
+      await Promise.allSettled(jobs.slice(i,i+6).map(async([slug,id])=>{
+        const url="https://site.api.espn.com/apis/site/v2/sports/soccer/"+slug+"/scoreboard?dates="+dates+"&limit=100";
+        const data=await getJsonRaw(url,3500);
+        if(!Array.isArray(data?.events))return;
+        const records=new Map();
+        for(const fixture of data.events){
+          const start=Date.parse(fixture.date||fixture.competitions?.[0]?.date||"");
+          if(!Number.isFinite(start)||fixture.status?.type?.completed||
+             /cancel|postpon|abandon/i.test(fixture.status?.type?.name||""))continue;
+          if(dayKey(start)<dayKey(now-day)||dayKey(start)>dayKey(now+3*day))continue;
+          for(const key of calendarEventKeys(fixture)){
+            if(!records.has(key))records.set(key,[]);
+            records.get(key).push({id,start});
+          }
+          fixtures++;
+        }
+        heroCalendarCache.set(id,{records,expires:Date.now()+6*60*60*1000});
+        succeeded++;
+      }));
+    }
+    heroCalendarNext=Date.now()+(succeeded===jobs.length?15*60*1000:3*60*1000);
+    console.log("HERO_CALENDAR",JSON.stringify({succeeded,total:jobs.length,fixtures}));
+  })().finally(()=>{heroCalendarPending=null;});
+  heroCalendarPending=work;return work;
+}
+function calendarHeroForEvent(event){
+  const sides=getMatchSides(cleanPosterText(event.name));
+  if(sides.length!==2||sides.some(s=>unwanted(s)||isReserveTeamSide(s)))return null;
+  const key=calendarPair(...sides.map(calendarTeamKey));
+  if(!key)return null;
+  const now=Date.now(),timings=(event.timings||[]).filter(t=>Number.isFinite(t?.start));
+  const matches=[];
+  for(const entry of heroCalendarCache.values()){
+    if(entry.expires<now)continue;
+    for(const row of entry.records.get(key)||[]){
+      const matching=timings.length
+        ?timings.some(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||Math.abs(t.start-row.start)<=2*60*60*1000))
+        :dayKey(row.start)===dayKey(now)&&row.start>=now-4*60*60*1000;
+      if(matching)matches.push(row.id);
+    }
+  }
+  const ids=[...new Set(matches)];
+  return ids.length===1?ids[0]:null;
+}
+
 const heroResolutionLog=new Map();
 function leagueHeroForEvent(event){
   if((event.sport||"football")!=="football")return undefined;
   const explicit=heroCompetitionId(event.competition);
   const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
   const direct=explicit || (candidates.length===1?candidates[0]:null);
-  const fromEasySports=direct?null:easySportsHeroForEvent(event);
-  const id=direct||fromEasySports;
+  const fromCalendar=direct?null:calendarHeroForEvent(event);
+  const fromEasySports=direct||fromCalendar?null:easySportsHeroForEvent(event);
+  const id=direct||fromCalendar||fromEasySports;
   const key=event.key||event.name;
-  const signature=JSON.stringify([id,explicit,candidates,fromEasySports]);
+  const signature=JSON.stringify([id,explicit,candidates,fromCalendar,fromEasySports]);
   if(heroResolutionLog.get(key)!==signature){
     rememberBounded(heroResolutionLog,key,signature,300);
-    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
+    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
   }
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(curatedHeroIds.has(id)?3:2)+"/"+id+".jpg" : undefined;
 }
@@ -2291,7 +2387,7 @@ app.get("/artwork/league-hero-v3/:id.jpg",(req,res)=>{
  const id=Number(req.params.id);
  if(!Object.prototype.hasOwnProperty.call(heroLeagues,id))return res.sendStatus(404);
  const file=require("path").join(__dirname,"assets","league-heroes-v2",id+".jpg");
- return res.sendFile(file,{maxAge:3600000},err=>{
+ return res.sendFile(file,{maxAge:7*86400000},err=>{
   if(err&&!res.headersSent)return serveLeagueHero(req,res,id);
  });
 });
@@ -2440,6 +2536,8 @@ function eventToMeta(event) {
     poster: artworkForMeta(event),
 
     posterShape: "poster",
+    // Include hero in the catalog too, allowing supporting clients to prefetch.
+    background: leagueHeroForEvent(event),
 
     description:
       event.description ||
@@ -2760,9 +2858,7 @@ app.get(
       res.json({
 
         meta: {
-          ...eventToMeta(event),
-          // Hero artwork is detail-only: catalog posters must remain unchanged.
-          background: leagueHeroForEvent(event)
+          ...eventToMeta(event)
         }
       });
 
