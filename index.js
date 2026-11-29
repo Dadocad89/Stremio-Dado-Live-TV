@@ -1969,7 +1969,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v1\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v1\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2347,6 +2347,55 @@ app.get("/artwork/hero-preview-v3.jpg",async(req,res)=>{
   }catch{res.set("Cache-Control","no-store");return res.sendStatus(503);}
 });
 
+
+
+// Photographic proof of concept, kept separate from production metadata.
+// Stadium: Jorge Morales Piderit, Arena Corinthians 2.jpg, Wikimedia Commons, CC0.
+const premiumStadiumUrl="https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/Arena_Corinthians_2.jpg/1280px-Arena_Corinthians_2.jpg";
+async function premiumPhotoSvg(league,home,away,stadium){
+  const image=(png,x,y,w,h,opacity=1)=>png?'<image x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" opacity="'+opacity+'" preserveAspectRatio="xMidYMid meet" xlink:href="data:image/png;base64,'+png.toString("base64")+'"/>':"";
+  const bg='<image x="0" y="0" width="1920" height="1080" preserveAspectRatio="xMidYMid slice" xlink:href="data:image/jpeg;base64,'+stadium.toString("base64")+'"/>';
+  return Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1080" viewBox="0 0 1920 1080">'+
+    '<defs><linearGradient id="tint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#020b21" stop-opacity=".85"/><stop offset=".48" stop-color="#041b42" stop-opacity=".66"/><stop offset="1" stop-color="#003a82" stop-opacity=".59"/></linearGradient>'+
+    '<linearGradient id="left"><stop stop-color="#020711" stop-opacity=".8"/><stop offset=".55" stop-color="#020711" stop-opacity=".15"/><stop offset="1" stop-color="#020711" stop-opacity="0"/></linearGradient>'+
+    '<linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#020711" stop-opacity="0"/><stop offset="1" stop-color="#020711" stop-opacity=".95"/></linearGradient>'+
+    '<radialGradient id="halo"><stop stop-color="#0079ff" stop-opacity=".5"/><stop offset=".5" stop-color="#075abd" stop-opacity=".19"/><stop offset="1" stop-color="#002b6b" stop-opacity="0"/></radialGradient>'+
+    '<linearGradient id="ribbon"><stop stop-color="#005cce" stop-opacity="0"/><stop offset=".35" stop-color="#007aff" stop-opacity=".55"/><stop offset=".68" stop-color="#34ddff" stop-opacity=".8"/><stop offset="1" stop-color="#007aff" stop-opacity=".05"/></linearGradient>'+
+    '<filter id="glow"><feGaussianBlur stdDeviation="10"/></filter></defs>'+
+    '<rect width="1920" height="1080" fill="#030b19"/>'+bg+'<rect width="1920" height="1080" fill="url(#tint)"/>'+
+    '<ellipse cx="1130" cy="400" rx="720" ry="560" fill="url(#halo)"/>'+
+    '<rect width="1920" height="1080" fill="url(#left)"/>'+
+    image(home,180,120,670,670,.28)+image(away,1330,100,530,650,.28)+
+    '<path d="M-50 260Q550 -100 1220 115T1960 -30" fill="none" stroke="#009dff" stroke-width="31" opacity=".3" filter="url(#glow)"/>'+
+    '<path d="M-50 260Q550 -100 1220 115T1960 -30" fill="none" stroke="url(#ribbon)" stroke-width="5"/>'+
+    '<path d="M-80 810Q800 1130 1980 570L1980 710Q800 1160-80 900Z" fill="url(#ribbon)" opacity=".42"/>'+
+    '<path d="M-80 810Q800 1130 1980 570" stroke="#00baff" stroke-width="23" opacity=".5" filter="url(#glow)" fill="none"/>'+
+    '<path d="M-80 810Q800 1130 1980 570" stroke="url(#ribbon)" stroke-width="5" fill="none"/>'+
+    '<rect y="730" width="1920" height="350" fill="url(#bottom)"/>'+
+    '<ellipse cx="1120" cy="405" rx="345" ry="315" fill="url(#halo)"/>'+
+    image(league,895,135,450,420)+
+    '<text x="1120" y="610" text-anchor="middle" fill="#f3f8ff" font-family="DejaVu Sans,sans-serif" font-size="75" font-weight="700" letter-spacing="3">SERIE A</text>'+
+    '<rect x="968" y="641" width="101" height="8" fill="#009549"/><rect x="1069" y="641" width="102" height="8" fill="#f5f6f7"/><rect x="1171" y="641" width="101" height="8" fill="#dd2036"/></svg>');
+}
+let premiumPhotoCache=null,premiumPhotoPending=null;
+app.get("/artwork/hero-preview-v4.jpg",async(req,res)=>{
+  try{
+    if(!premiumPhotoCache){
+      if(!premiumPhotoPending)premiumPhotoPending=scheduleArtwork(async()=>{
+        const [rawLeague,home,away,photo]=await Promise.all([premiumHeroLogo("leagues",135),premiumHeroLogo("teams",895),premiumHeroLogo("teams",496),downloadArtwork(premiumStadiumUrl)]);
+        // Crop the emblem above the original small dark wordmark; render the wordmark cleanly.
+        const m=await sharp(rawLeague).metadata();
+        const league=await sharp(rawLeague).extract({left:0,top:0,width:m.width,height:Math.round(m.height*.70)}).trim({background:"#00000000",threshold:12}).png().toBuffer();
+        const stadium=await sharp(photo,{limitInputPixels:12000000}).resize(1920,1080,{fit:"cover"}).grayscale().jpeg({quality:86}).toBuffer();
+        const svg=await premiumPhotoSvg(league,home,away,stadium);
+        premiumPhotoCache=await sharp(svg,{limitInputPixels:4000000}).jpeg({quality:92,chromaSubsampling:"4:4:4"}).toBuffer();
+        console.log("HERO_PREVIEW_V4",JSON.stringify({photo:true,league:true,home:true,away:true,bytes:premiumPhotoCache.length}));
+      }).finally(()=>{premiumPhotoPending=null;});
+      await premiumPhotoPending;
+    }
+    res.set("Cache-Control","public,max-age=60");return res.type("jpeg").send(premiumPhotoCache);
+  }catch(e){console.warn("HERO_PREVIEW_V4_FAILED",String(e.message||"error"));res.set("Cache-Control","no-store");return res.sendStatus(503);}
+});
 
 function eventToMeta(event) {
 
