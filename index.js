@@ -1275,6 +1275,36 @@ const STALE_MS = 20 * 60 * 1000;
 const RETRY_MS = 30 * 1000;
 
 const sportCaches=new Map(),sportRefreshes=new Map();
+// Refresh only recently requested, authenticated profiles. No external keepalive.
+const activeCatalogProfiles=new Map();
+const PROFILE_IDLE_MS=15*60*1000;
+function warmActiveProfile(entry){
+  if(!accessUser(entry.uid)?.active||Date.now()-entry.lastSeen>PROFILE_IDLE_MS)return;
+  if(Date.now()-entry.lastWarm<30*1000)return;
+  entry.lastWarm=Date.now();
+  scope.run(entry.profile,()=>{
+    const sports=[...(entry.catalogs.includes("football")?["football"]:[]),
+      ...(entry.catalogs.includes("sport")?["motors","tennis"]:[])];
+    for(const sport of sports)getSportCatalog(sport).catch(()=>{});
+  });
+}
+function noteActiveProfile(req,config,profile){
+  const key=req.accessUid+":"+profile.key;
+  const old=activeCatalogProfiles.get(key);
+  const entry={uid:req.accessUid,profile,catalogs:config.catalogs.slice(),
+    lastSeen:Date.now(),lastWarm:old?.lastWarm||0};
+  rememberBounded(activeCatalogProfiles,key,entry,12);
+  if(req.path==="/manifest.json")setImmediate(()=>warmActiveProfile(entry));
+}
+const activeCatalogTimer=setInterval(()=>{
+  for(const [key,entry] of activeCatalogProfiles){
+    if(Date.now()-entry.lastSeen>PROFILE_IDLE_MS||!accessUser(entry.uid)?.active){
+      activeCatalogProfiles.delete(key);continue;
+    }
+    warmActiveProfile(entry);
+  }
+},30*1000);
+activeCatalogTimer.unref();
 async function getSportCatalog(sport) {
   if(sport==="football"&&!scope.getStore())return getCachedCatalog();
   const cacheKey=profileKey()+":"+sport;
@@ -1940,7 +1970,7 @@ app.post("/admin/password",managementRoute(async(req,res)=>{
 app.get("/admin",(req,res)=>{
  if(!ownerSession(req))return res.type("html").send(adminLoginPage());
  const users=[...accessUsers.values()].map(u=>({id:u.id,name:u.name,owner:u.id==="owner",active:u.active,inviteUsedAt:u.inviteUsedAt,lastSeen:accessActivity.get(u.id)||null,...(accessStats.get(u.id)||{requests:0,streams:0,lastEvent:null,sources:{sv:0,hf:0,es:0}})}));
- const data={users,started:accessStartedAt,version:"3.5.7",management:managementReady(),pending:renderChangeBusy||renderChangePending};
+ const data={users,started:accessStartedAt,version:"3.5.8",management:managementReady(),pending:renderChangeBusy||renderChangePending};
  const body='<section><h2>Panoramica</h2><div id="summary"></div><small id="since"></small><p>Le statistiche si azzerano al riavvio. Contano richieste e fonti offerte, non le partite effettivamente viste.</p></section><section id="management"><h2>Gestione accessi</h2><p>Ogni modifica richiede un deploy. Il codice di invito è monouso: conservalo e invialo soltanto al destinatario.</p><form id="invite-form"><h3>Crea nuovo utente</h3><label for="invite-name">Nome del nuovo utente</label><input id="invite-name" maxlength="60" required><label for="invite-password">Password amministratore (per autorizzare il nuovo utente)</label><input id="invite-password" type="password" autocomplete="current-password" required><button class="primary">Genera codice invito monouso</button></form><form id="password-form"><h3>Cambia password amministratore</h3><label for="current-password">Password amministratore attuale</label><input id="current-password" type="password" autocomplete="current-password" required><label for="new-password">Nuova password amministratore (minimo 10 caratteri)</label><input id="new-password" type="password" minlength="10" maxlength="256" autocomplete="new-password" required><label for="confirm-password">Conferma nuova password amministratore</label><input id="confirm-password" type="password" minlength="10" maxlength="256" autocomplete="new-password" required><button class="primary">Cambia password amministratore</button></form></section><section><h2>Utenti autorizzati</h2><div id="users"></div><p id="management-note"></p><p id="invite-code"></p><button id="copy-invite" hidden>Copia codice</button><button onclick="location.reload()">Aggiorna</button></section><p><a href="/configure">Configura addon</a> · <button id="logout">Esci</button></p><p id="status" role="status"></p>';
  const js=accessClient+'const data='+JSON.stringify(data).replace(/</g,"\\u003c")+';'+String.raw`
 const fmt=t=>t?new Date(t).toLocaleString("it-IT",{timeZone:"Europe/Rome"}):"non rilevata";
@@ -2147,7 +2177,7 @@ const manifest = {
     "community.stremio.live.football.test",
 
   version:
-    "3.5.7",
+    "3.5.8",
 
   name:
     "Dado Live TV",
@@ -2229,7 +2259,14 @@ app.use("/c/:settings",(req,res,next)=>{
  const config=req.accessConfig?safeSettings(req.accessConfig):null;if(!config)return accessDenied(res);
  const base=config.sources.includes("es")?personalBase(config.easyProxyURL,config.easyProxyPassword):null;
  if(config.sources.includes("es")&&!base)return res.status(503).json({error:"EasySports configuration unavailable"});
- req.dadoConfig=config;res.set("Cache-Control","no-store");scope.run({base,sources:config.sources.slice(),key:selectedProfileKey(base,config.sources)},next);
+ req.dadoConfig=config;res.set("Cache-Control","no-store");
+ const profile={base,sources:config.sources.slice(),key:selectedProfileKey(base,config.sources)};
+ if(req.method==="GET"&&/^\/(?:manifest\.json$|catalog\/|meta\/|stream\/)/.test(req.path)){
+   noteActiveProfile(req,config,profile);
+   const started=Date.now(),kind=req.path==="/manifest.json"?"manifest":req.path.split("/")[1];
+   res.once("finish",()=>console.log("[dado-perf]",kind,"status="+res.statusCode,"ms="+(Date.now()-started)));
+ }
+ scope.run(profile,next);
 });
 function eventAllowed(event,config) {
   const catalog=event.sport==="tennis"||event.sport==="motors"?"sport":"football";
@@ -2261,7 +2298,7 @@ function configurePage(config,previousToken="",showAdmin=false) {
   const publicConfig={...config,easyProxyPassword:""};
   // Only validated ASCII preference values are inserted into the script.
   return '<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dado Live TV | Configurazione</title><style>'+
-  ':root{color-scheme:dark;font-family:system-ui,sans-serif;background:#11131b;color:#f1f2f6}*{box-sizing:border-box}body{margin:0;padding:22px 16px 40px}main{max-width:560px;margin:auto}header{display:flex;align-items:center;gap:14px;margin-bottom:22px}header img{width:72px;height:72px;border-radius:15px}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 12px}p{line-height:1.5;color:#b5bac9;font-size:14px;margin:8px 0}section{background:#20232e;border:1px solid #343747;padding:17px;border-radius:15px;margin:12px 0}.line{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid #383b48}.line:last-child{border:0}.grow{flex:1}.rank{color:#aeb5c7;min-width:20px}input{accent-color:#36c981;width:20px;height:20px}button,select,a.action{font:inherit;border:1px solid #484d60;border-radius:9px;background:#2c303d;color:#fff;padding:8px 12px;cursor:pointer}button:disabled{opacity:.32;cursor:default}.disabled{opacity:.42}.field{width:100%;height:auto;padding:12px;margin:6px 0;background:#2c303d;border:1px solid #484d60;border-radius:9px;color:#fff;font:inherit}a.action{text-decoration:none;display:block;text-align:center}a.primary{background:#29bc75;color:#082519;font-weight:700;border:0;padding:14px}a.action[aria-disabled="true"]{opacity:.4;cursor:default}button.wide{width:100%;padding:12px;margin-top:8px}select{width:100%;padding:12px}a{color:#7eb5ff}.actions{display:grid;gap:9px;margin-top:20px}#status{min-height:22px;color:#a4e8c4;overflow-wrap:anywhere}small{color:#b5bac9}</style></head><body><main><header><img src="/logo.png" alt="Dado Live TV"><div><h1>Dado Live TV</h1><p>Configurazione personale · v3.5.7</p></div></header>'+
+  ':root{color-scheme:dark;font-family:system-ui,sans-serif;background:#11131b;color:#f1f2f6}*{box-sizing:border-box}body{margin:0;padding:22px 16px 40px}main{max-width:560px;margin:auto}header{display:flex;align-items:center;gap:14px;margin-bottom:22px}header img{width:72px;height:72px;border-radius:15px}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 12px}p{line-height:1.5;color:#b5bac9;font-size:14px;margin:8px 0}section{background:#20232e;border:1px solid #343747;padding:17px;border-radius:15px;margin:12px 0}.line{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid #383b48}.line:last-child{border:0}.grow{flex:1}.rank{color:#aeb5c7;min-width:20px}input{accent-color:#36c981;width:20px;height:20px}button,select,a.action{font:inherit;border:1px solid #484d60;border-radius:9px;background:#2c303d;color:#fff;padding:8px 12px;cursor:pointer}button:disabled{opacity:.32;cursor:default}.disabled{opacity:.42}.field{width:100%;height:auto;padding:12px;margin:6px 0;background:#2c303d;border:1px solid #484d60;border-radius:9px;color:#fff;font:inherit}a.action{text-decoration:none;display:block;text-align:center}a.primary{background:#29bc75;color:#082519;font-weight:700;border:0;padding:14px}a.action[aria-disabled="true"]{opacity:.4;cursor:default}button.wide{width:100%;padding:12px;margin-top:8px}select{width:100%;padding:12px}a{color:#7eb5ff}.actions{display:grid;gap:9px;margin-top:20px}#status{min-height:22px;color:#a4e8c4;overflow-wrap:anywhere}small{color:#b5bac9}</style></head><body><main><header><img src="/logo.png" alt="Dado Live TV"><div><h1>Dado Live TV</h1><p>Configurazione personale · v3.5.8</p></div></header>'+
   (showAdmin?'<a class="action" href="/admin" style="margin-bottom:16px;padding:12px">🔐 Pannello amministratore</a>':'')+
   '<section><h2>Cataloghi nella Home</h2><div id="catalogs"></div></section>'+
   '<section><h2>EasyProxy · solo EasySports</h2><p>StremVerse e Highfly restano invariati. Inserisci un URL valido per abilitare EasySports.</p><label for="easyurl">URL EasyProxy</label><input class="field" id="easyurl" type="url" placeholder="http://IP:7860" autocomplete="off"><label for="easypass">Password API (facoltativa)</label><input class="field" id="easypass" type="password" autocomplete="new-password"><p id="proxystate"></p></section>'+
@@ -2429,6 +2466,12 @@ app.get(
       }
 
 
+      // Resolve links while the selected live event's detail page opens.
+      // Keep the 15-second stream TTL and share the same in-flight request.
+      if(event.timings.some(t=>["current","live-undated","catalog-undated"].includes(timeDecision(t)))){
+        const cacheId=profileKey()+":"+req.params.id;
+        setImmediate(()=>getCachedStreams(cacheId,event).catch(()=>{}));
+      }
       res.json({
 
         meta:
@@ -2583,12 +2626,15 @@ const streamTimings = {
   es: { requests: 0, failures: 0, empty: 0, totalMs: 0, lastMs: 0 }
 };
 
-function readCachedStreams(id) {
+function readCachedStreamEntry(id) {
   const cached = streamCache.get(id);
   if (!cached) return null;
-  if (cached.expires > Date.now()) return cached.streams;
+  if (cached.expires > Date.now()) return cached;
   streamCache.delete(id);
   return null;
+}
+function readCachedStreams(id) {
+  return readCachedStreamEntry(id)?.streams||null;
 }
 
 function recordStreamTiming(source, milliseconds, successful, count) {
@@ -2599,6 +2645,7 @@ function recordStreamTiming(source, milliseconds, successful, count) {
   timing.lastMs = milliseconds;
   if (!successful) timing.failures += 1;
   else if (count === 0) timing.empty += 1;
+  console.log("[dado-perf] source",source,"ms="+milliseconds,"ok="+successful,"count="+count);
 }
 
 async function collectStreams(event) {
@@ -2636,7 +2683,7 @@ async function getCachedStreams(id, event) {
         while (streamCache.size >= STREAM_CACHE_MAX_ENTRIES) {
           streamCache.delete(streamCache.keys().next().value);
         }
-        streamCache.set(id, { expires: Date.now() + STREAM_CACHE_MS, streams });
+        streamCache.set(id, { expires: Date.now() + STREAM_CACHE_MS, streams, event });
       }
       return streams;
     })
@@ -2656,11 +2703,14 @@ app.get(["/stream/tv/:id.json","/c/:settings/stream/tv/:id.json"], async (req, r
     // Fast path avoids even a catalog refresh for an immediate retry.
     const config=requestSettings(req,res);if(!config)return;
     const cacheId=profileKey()+":"+req.params.id;
-    const cached=readCachedStreams(cacheId);
-    if(cached&&!req.params.settings)return res.json({streams:configuredStreamList(cached,config)});
+    const cached=readCachedStreamEntry(cacheId);
+    if(cached?.event&&eventAllowed(cached.event,config)&&cached.event.timings.some(t=>timeVisible(t))){
+      recordStream(req,cached.event,cached.streams,config);
+      return res.json({streams:configuredStreamList(cached.streams,config)});
+    }
     const event=await findEvent(req.params.id);
     if(!event||!eventAllowed(event,config))return res.json({streams:[]});
-    const entries=cached||await getCachedStreams(cacheId,event);
+    const entries=await getCachedStreams(cacheId,event);
     recordStream(req,event,entries,config);
     res.json({streams:configuredStreamList(entries,config)});
   } catch (error) {
