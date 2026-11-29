@@ -626,9 +626,11 @@ async function discoverEasySportsCatalogs() {
     easySportsCatalogCache = {
       expires: Date.now() + 30 * 60 * 1000,
       staleUntil: Date.now() + 6 * 60 * 60 * 1000,
-      catalogs: selected
+      catalogs: selected,
+      heroCatalogs: easySportsHeroCatalogs(manifest,base,selected)
     };
     rememberBounded(esCaches,base,easySportsCatalogCache,32);
+    console.log("ES_HERO_CATALOGS",JSON.stringify(easySportsCatalogCache.heroCatalogs.map(x=>({catalog:x.label,league:x.leagueId||null}))));
     return selected;
   } catch {
     // Never log the configured manifest URL or its credentials.
@@ -638,7 +640,99 @@ async function discoverEasySportsCatalogs() {
     rememberBounded(esCaches,base,easySportsCatalogCache,32);return previous;
   }
 }
-function getEasySportsCatalogs(){const base=easySportsBase();if(!base)return Promise.resolve([]);if(esPending.has(base))return esPending.get(base);const work=discoverEasySportsCatalogs().finally(()=>esPending.delete(base));esPending.set(base,work);return work;}
+function getEasySportsCatalogs(){const base=easySportsBase();if(!base)return Promise.resolve([]);if(esPending.has(base))return esPending.get(base);const work=discoverEasySportsCatalogs().then(catalogs=>{void refreshEasySportsHeroIndex(base).catch(()=>{});return catalogs;}).finally(()=>esPending.delete(base));esPending.set(base,work);return work;}
+
+// Additional EasySports catalogs are metadata-only, never merged into cards or streams.
+const esHeroIndexes=new Map(),esHeroPending=new Map();
+function easySportsHeroCatalogs(manifest,base,selected=[]){
+  const found=new Map();
+  function add(url,catalog,option,leagueId,priority){
+    if(!found.has(url))found.set(url,{source:"es",type:catalog.type,url,leagueId,priority,label:String(catalog.name||catalog.id).slice(0,80)+(option?" / "+String(option).slice(0,50):"")});
+  }
+  for(const catalog of manifest?.catalogs||[]){
+    if(!catalog?.id||!catalog.type)continue;
+    const label=[catalog.name,catalog.id,catalog.type].filter(Boolean).join(" ");
+    if(isOtherSport(label))continue;
+    const extras=Array.isArray(catalog.extra)?catalog.extra:[];
+    const required=[...extras.filter(x=>x.isRequired).map(x=>x.name),...(catalog.extraRequired||[])];
+    if(required.some(x=>x!=="genre"))continue;
+    const genres=extras.find(x=>x.name==="genre")?.options||[];
+    const root=base+"/catalog/"+encodeURIComponent(catalog.type)+"/"+encodeURIComponent(catalog.id);
+    const league=heroCompetitionId(label);
+    for(const option of genres){
+      const id=heroCompetitionId(option);
+      if(id||isFootballSport(option))add(root+"/genre="+encodeURIComponent(option)+".json",catalog,option,id||league,id?0:1);
+    }
+    if(!required.includes("genre")&&(league||isFootballSport(label)||/\b(?:live|today|sport|sports|events|upcoming|matches|fixtures|schedule|partite|calcio)\b/.test(sportText(label))))add(root+".json",catalog,"",league,league?0:2);
+  }
+  for(const x of selected)if(!found.has(x.url))found.set(x.url,{...x,label:"selected football",priority:1});
+  return [...found.values()].sort((a,b)=>a.priority-b.priority).slice(0,24);
+}
+function heroTeamKey(value){
+  let t=normalize(cleanPosterText(value)).replace(/\b(?:club|football|futbol|calcio|de|da|do|04)\b/g," ").replace(/\s+/g," ").trim();
+  const names={"deportivo a coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna","olympique lyonnais":"lyon","olympique lyon":"lyon","olympique marseille":"marseille","bayern munchen":"bayern","bayern munich":"bayern","man utd":"manchester united","man united":"manchester united","inter milan":"inter","internazionale":"inter","tottenham hotspur":"tottenham","brighton hove albion":"brighton","newcastle united":"newcastle"};
+  return names[t]||t;
+}
+function heroFixtureKey(name){
+  const sides=getMatchSides(cleanPosterText(name)).map(heroTeamKey);
+  return sides.length===2&&sides.every(Boolean)&&sides[0]!==sides[1]?sides.sort().join("|"):"";
+}
+function heroFixtureMatch(records,event){
+  const key=heroFixtureKey(event.name);
+  if(!key)return null;
+  const target=(event.timings||[]).filter(t=>Number.isFinite(t?.start));
+  const matches=(records.get(key)||[]).filter(r=>{
+    if(!timeVisible(r.timing))return false;
+    if(!target.length||!Number.isFinite(r.timing?.start))return true;
+    return target.some(t=>dayKey(t.start)===dayKey(r.timing.start)&&(!t.precise||!r.timing.precise||Math.abs(t.start-r.timing.start)<=2*60*60*1000));
+  });
+  const ids=[...new Set(matches.flatMap(r=>r.ids))];
+  return ids.length===1?ids[0]:null;
+}
+function refreshEasySportsHeroIndex(base){
+  const cached=esHeroIndexes.get(base);
+  if(cached?.expires>Date.now())return Promise.resolve(cached);
+  if(esHeroPending.has(base))return esHeroPending.get(base);
+  const catalogs=esCaches.get(base)?.heroCatalogs||[];
+  if(!catalogs.length)return Promise.resolve(null);
+  const work=(async()=>{
+    const records=new Map();let succeeded=0,matched=0;
+    for(let i=0;i<catalogs.length;i+=3){
+      const batch=catalogs.slice(i,i+3);
+      const results=await Promise.allSettled(batch.map(providerCatalog));
+      results.forEach((result,j)=>{
+        if(result.status!=="fulfilled")return;
+        succeeded++;
+        const catalog=batch[j];
+        for(const meta of result.value.metas||[]){
+          const name=meta.name||meta.title||"";
+          const key=heroFixtureKey(name);
+          if(!key||[meta.sport,meta.genres,meta.name,meta.description].some(isOtherSport))continue;
+          const ids=heroCompetitionCandidates(meta);
+          if(!ids.length&&catalog.leagueId)ids.push(catalog.leagueId);
+          if(!ids.length)continue;
+          const timing={...matchTiming(meta,"es"),sport:"football"};
+          if(!timeVisible(timing))continue;
+          if(!records.has(key))records.set(key,[]);
+          records.get(key).push({ids,timing});matched++;
+        }
+      });
+    }
+    if(!succeeded)return cached||null;
+    const result={records,expires:Date.now()+5*60*1000};
+    rememberBounded(esHeroIndexes,base,result,12);
+    console.log("ES_HERO_INDEX",JSON.stringify({catalogs:catalogs.length,succeeded,fixtures:records.size,matched}));
+    return result;
+  })().finally(()=>esHeroPending.delete(base));
+  esHeroPending.set(base,work);return work;
+}
+function easySportsHeroForEvent(event){
+  const base=sourceEnabled("es")?easySportsBase():null;
+  if(!base)return null;
+  const cached=esHeroIndexes.get(base);
+  if(!cached||cached.expires<Date.now())void refreshEasySportsHeroIndex(base).catch(()=>{});
+  return cached&&cached.expires+10*60*1000>Date.now()?heroFixtureMatch(cached.records,event):null;
+}
 
 // Prefer real StremVerse posters, then EasySports and Highfly artwork.
 // Preserve the selected image's own shape when merging matching events.
@@ -2113,12 +2207,14 @@ function leagueHeroForEvent(event){
   if((event.sport||"football")!=="football")return undefined;
   const explicit=heroCompetitionId(event.competition);
   const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
-  const id=explicit || (candidates.length===1?candidates[0]:null);
+  const direct=explicit || (candidates.length===1?candidates[0]:null);
+  const fromEasySports=direct?null:easySportsHeroForEvent(event);
+  const id=direct||fromEasySports;
   const key=event.key||event.name;
-  const signature=JSON.stringify([id,explicit,candidates]);
+  const signature=JSON.stringify([id,explicit,candidates,fromEasySports]);
   if(heroResolutionLog.get(key)!==signature){
     rememberBounded(heroResolutionLog,key,signature,300);
-    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
+    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
   }
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v1/"+id+".jpg" : undefined;
 }
