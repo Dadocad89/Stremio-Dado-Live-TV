@@ -92,6 +92,8 @@ async function main(){
  const source=await retry(stadiumURL);
  const photo=await sharp(source,{limitInputPixels:12000000}).resize(1920,1080,{fit:"cover"}).grayscale().jpeg({quality:86}).toBuffer();
  for(const id of Object.keys(leagues)){
+   const target=path.join(out,id+".jpg");
+   try{await fs.access(target);console.log("STATIC_HERO_PRESERVED",id);continue;}catch(e){if(e.code!=="ENOENT")throw e;}
    const raw=await retry("https://media.api-sports.io/football/leagues/"+id+".png");
    const logo=await cleanLogo(raw);
    const jpg=await sharp(art(id,logo.png,photo,logo.light),{limitInputPixels:4000000}).jpeg({quality:91,chromaSubsampling:"4:4:4"}).toBuffer();

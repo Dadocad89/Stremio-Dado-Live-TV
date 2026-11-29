@@ -2216,7 +2216,7 @@ function leagueHeroForEvent(event){
     rememberBounded(heroResolutionLog,key,signature,300);
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
   }
-  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(uploadedHeroPack.has(id)?3:2)+"/"+id+".jpg" : undefined;
+  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(curatedHeroIds.has(id)?3:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
   const [name,base,accent]=heroLeagues[id];
@@ -2285,31 +2285,15 @@ app.get("/artwork/league-hero-v1/:id.jpg",(req,res)=>{
 app.get("/artwork/hero-preview-v2.jpg",(req,res)=>serveLeagueHero(req,res,135));
 
 
-const uploadedHeroPack=new Map();
-try{
- const file=require("path").join(__dirname,"dado-hero-pack.json");
- const fs=require("fs");
- if(fs.existsSync(file)){
-  if(fs.statSync(file).size>25000000)throw Error("Artwork pack too large");
-  const pack=JSON.parse(fs.readFileSync(file,"utf8"));
-  if(pack.version!==1||!pack.images||Object.keys(pack.images).length<1||Object.keys(pack.images).some(id=>!Object.prototype.hasOwnProperty.call(heroLeagues,id)))throw Error("Invalid artwork pack");
-  for(const id of Object.keys(pack.images)){
-   const raw=pack.images[id];
-   if(typeof raw!=="string"||raw.length>2000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))throw Error("Invalid image "+id);
-   const img=Buffer.from(raw,"base64");
-   if(img[0]!==255||img[1]!==216||img[img.length-2]!==255||img[img.length-1]!==217)throw Error("Invalid JPEG "+id);
-   uploadedHeroPack.set(Number(id),img);
-  }
-  console.log("UPLOADED_HERO_PACK_READY",uploadedHeroPack.size);
- }
-}catch(e){uploadedHeroPack.clear();console.warn("UPLOADED_HERO_PACK_INVALID",e.message);}
+const curatedHeroIds=new Set([39,78,135,136,137,848,140,61,88]);
 app.get("/artwork/league-hero-v3/:id.jpg",(req,res)=>{
  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
  const id=Number(req.params.id);
  if(!Object.prototype.hasOwnProperty.call(heroLeagues,id))return res.sendStatus(404);
- const image=uploadedHeroPack.get(id);
- if(!image)return res.redirect(302,"/artwork/league-hero-v2/"+id+".jpg");
- return res.set("Cache-Control","public,max-age=3600").type("jpeg").send(image);
+ const file=require("path").join(__dirname,"assets","league-heroes-v2",id+".jpg");
+ return res.sendFile(file,{maxAge:3600000},err=>{
+  if(err&&!res.headersSent)return serveLeagueHero(req,res,id);
+ });
 });
 
 app.get("/artwork/league-hero-v2/:id.jpg",(req,res)=>{
