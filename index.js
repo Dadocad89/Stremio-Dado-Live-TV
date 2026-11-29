@@ -656,6 +656,26 @@ function competitionLabel(meta) {
   return "";
 }
 
+// Hero-only evidence: retain recognized competition IDs without changing poster metadata.
+function heroCompetitionCandidates(meta) {
+  const values = [meta.competition, meta.league, meta.tournament, meta.competitionName,
+    meta.leagueName, meta.tournamentName, meta.championship, meta.genre, meta.genres,
+    meta.category, meta.categories, meta.sport, meta.name, meta.title, meta.description];
+  function collect(value, depth=0) {
+    if (depth>2 || value==null) return [];
+    if (Array.isArray(value)) return value.slice(0,20).flatMap(v=>collect(v,depth+1));
+    if (typeof value==="object") return [value.name,value.title,value.label].flatMap(v=>collect(v,depth+1));
+    if (typeof value!=="string") return [];
+    const lines=value.slice(0,1200).split(/[\n\r|:;]+/);
+    return lines.flatMap(line=>{
+      const id=heroCompetitionId(line);
+      return id?[id]:[];
+    });
+  }
+  return [...new Set(values.flatMap(v=>collect(v)))];
+}
+function mergeHeroCompetitionIds(a,b) { return [...new Set([...(a||[]),...(b||[])])]; }
+
 function pickArtwork(meta, source) {
   const valid = value => typeof value === "string" && /^https?:\/\//i.test(value.trim());
   const shapes = ["poster", "landscape", "square"];
@@ -985,6 +1005,7 @@ async function getProviderEvents(sport = "football") {
   if (alreadyExists) {
     preferArtwork(alreadyExists, pickArtwork(meta, source));
     if (!alreadyExists.competition) alreadyExists.competition = competitionLabel(meta);
+    if(sport==='football') alreadyExists.heroCompetitionIds=mergeHeroCompetitionIds(alreadyExists.heroCompetitionIds,heroCompetitionCandidates(meta));
     const timing = {...matchTiming(meta, source), sport};
     if (timing.finished || (!alreadyExists.timing.finished && (alreadyExists.timing.start === null || (!alreadyExists.timing.precise && timing.precise)))) alreadyExists.timing = timing;
     continue;
@@ -1004,6 +1025,7 @@ async function getProviderEvents(sport = "football") {
     name: meta.name || meta.title || "",
     competition: competitionLabel(meta) || (sport!=="football" && String(meta.name||meta.title||"").includes(":") ? String(meta.name||meta.title).split(":")[0].trim() : ""),
     timing: {...matchTiming(meta, source), sport},
+    heroCompetitionIds: sport==="football"?heroCompetitionCandidates(meta):[],
 
     ...pickArtwork(meta, source),
 
@@ -1215,6 +1237,7 @@ async function getCatalogEvents(sport = 'football') {
         posterShape: event.posterShape,
         posterRank: event.posterRank,
         competition: event.competition,
+        heroCompetitionIds: event.heroCompetitionIds || [],
         timings: [],
 
         description:
@@ -1234,6 +1257,7 @@ async function getCatalogEvents(sport = 'football') {
 
     preferArtwork(item, event);
     if (!item.competition && event.competition) item.competition = event.competition;
+    item.heroCompetitionIds=mergeHeroCompetitionIds(item.heroCompetitionIds,event.heroCompetitionIds);
     item.timings.push(event.timing);
 
 
@@ -2066,9 +2090,35 @@ const heroLeagues = Object.freeze({
   848:["CONFERENCE LEAGUE","#18483c","#63e1a1"]
 });
 const leagueHeroCache=new Map(), leagueHeroInFlight=new Map();
+// Accept common localized aliases for hero matching only.
+function heroCompetitionId(value) {
+  const label=sportText(cleanPosterText(value));
+  if(!label || /\b(?:women|femminile|youth|under|qualif\w*|friendly|amichevole|reserve|reserves|u19|u21|u23|2 bundesliga|bundesliga 2)\b/.test(label))return null;
+  const original=competitionLogoId(value);
+  if(original)return original;
+  const aliases=[
+    [/\b(?:serie a enilive|serie a tim|italian serie a|serie a italy|serie a italia)\b/,135],
+    [/\b(?:serie bkt|serie b italy|serie b italia|serie b)\b/,136],
+    [/\b(?:laliga ea sports|la liga ea sports|spanish la liga|spain primera division|primera division espana|primera division spain|campeonato nacional de liga)\b/,140],
+    [/\b(?:english premier league|premier league england|premier league)\b/,39],
+    [/\b(?:ligue 1 mcdonald s|ligue 1 france|french ligue 1)\b/,61],
+    [/\b(?:serie a)\b(?!\s*(?:brazil|brasil|ecuador))/,135]
+  ];
+  if(/\b(?:brazil|brasil|ecuador|brasileiro)\b/.test(label))return null;
+  return aliases.find(([pattern])=>pattern.test(label))?.[1]||null;
+}
+const heroResolutionLog=new Map();
 function leagueHeroForEvent(event){
   if((event.sport||"football")!=="football")return undefined;
-  const id=competitionLogoId(event.competition);
+  const explicit=heroCompetitionId(event.competition);
+  const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
+  const id=explicit || (candidates.length===1?candidates[0]:null);
+  const key=event.key||event.name;
+  const signature=JSON.stringify([id,explicit,candidates]);
+  if(heroResolutionLog.get(key)!==signature){
+    rememberBounded(heroResolutionLog,key,signature,300);
+    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
+  }
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v1/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
