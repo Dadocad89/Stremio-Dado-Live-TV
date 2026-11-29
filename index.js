@@ -1969,7 +1969,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&path==="/artwork/hero-preview-v2.jpg")||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v1\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v1\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2283,6 +2283,70 @@ app.get("/artwork/league-hero-v1/:id.jpg",(req,res)=>{
   return serveLeagueHero(req,res,Number(req.params.id));
 });
 app.get("/artwork/hero-preview-v2.jpg",(req,res)=>serveLeagueHero(req,res,135));
+
+// Isolated preview: no changes to live hero URLs, event metadata or catalog artwork.
+async function premiumHeroLogo(kind,id){
+  const bytes=await downloadArtwork("https://media.api-sports.io/football/"+kind+"/"+id+".png");
+  const raw=await sharp(bytes,{limitInputPixels:4000000}).rotate().resize(500,500,{fit:"inside",withoutEnlargement:true}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const {width:w,height:h}=raw.info,p=raw.data;
+  // Remove only near-white pixels connected to the outside of an opaque image.
+  // Never erase interior white elements of a crest.
+  let hasAlpha=false;
+  for(let i=3;i<p.length;i+=4)if(p[i]<32){hasAlpha=true;break;}
+  if(!hasAlpha){
+    const seen=new Uint8Array(w*h),queue=new Int32Array(w*h);let head=0,tail=0;
+    function add(i){if(seen[i])return;seen[i]=1;const j=i*4;if(Math.min(p[j],p[j+1],p[j+2])<230||Math.max(p[j],p[j+1],p[j+2])-Math.min(p[j],p[j+1],p[j+2])>18)return;queue[tail++]=i;}
+    for(let x=0;x<w;x++){add(x);add((h-1)*w+x);}
+    for(let y=0;y<h;y++){add(y*w);add(y*w+w-1);}
+    while(head<tail){const i=queue[head++];p[i*4+3]=0;const x=i%w,y=Math.floor(i/w);if(x>0)add(i-1);if(x<w-1)add(i+1);if(y>0)add(i-w);if(y<h-1)add(i+w);}
+  }
+  return sharp(p,{raw:{width:w,height:h,channels:4}}).png().toBuffer();
+}
+function premiumHeroSvg(id,league,home,away){
+  const [name,base,accent]=heroLeagues[id];
+  const image=(png,x,y,w,h,opacity=1,filter="")=>png?'<image x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" opacity="'+opacity+'" preserveAspectRatio="xMidYMid meet" '+(filter?'filter="url(#'+filter+')" ':'')+'xlink:href="data:image/png;base64,'+png.toString("base64")+'"/>':"";
+  const stands=Array.from({length:6},(_,i)=>'<path d="M0 '+(475+i*36)+' Q960 '+(760+i*16)+' 1920 '+(405+i*43)+'" stroke="#90c4ff" stroke-opacity="'+(.035+i*.006)+'" stroke-width="2" fill="none"/>').join("");
+  const lights=Array.from({length:27},(_,i)=>{const x=1120+i*29,y=145-i*4.4;return '<circle cx="'+x+'" cy="'+y+'" r="4" fill="#ecf9ff" opacity=".8"/><circle cx="'+x+'" cy="'+y+'" r="11" fill="'+accent+'" opacity=".14"/>';}).join("");
+  const fallback='<text x="1150" y="445" text-anchor="middle" fill="#f3f7ff" font-family="DejaVu Sans,sans-serif" font-size="'+(name.length>20?56:76)+'" font-weight="700">'+xmlText(name)+'</text>';
+  return Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1080" viewBox="0 0 1920 1080">'+
+    '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#030711"/><stop offset=".48" stop-color="#071527"/><stop offset=".8" stop-color="'+base+'"/><stop offset="1" stop-color="#020711"/></linearGradient>'+
+    '<radialGradient id="halo"><stop stop-color="'+accent+'" stop-opacity=".32"/><stop offset=".5" stop-color="'+base+'" stop-opacity=".25"/><stop offset="1" stop-color="'+base+'" stop-opacity="0"/></radialGradient>'+
+    '<linearGradient id="left"><stop stop-color="#020610" stop-opacity=".92"/><stop offset=".48" stop-color="#020610" stop-opacity=".45"/><stop offset=".82" stop-color="#020610" stop-opacity="0"/></linearGradient>'+
+    '<linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#040811" stop-opacity="0"/><stop offset="1" stop-color="#040811" stop-opacity=".88"/></linearGradient>'+
+    '<linearGradient id="wave"><stop stop-color="'+base+'" stop-opacity="0"/><stop offset=".45" stop-color="'+base+'" stop-opacity=".85"/><stop offset=".76" stop-color="'+accent+'"/><stop offset="1" stop-color="'+accent+'" stop-opacity="0"/></linearGradient>'+
+    '<filter id="blur"><feGaussianBlur stdDeviation="13"/></filter>'+
+    '<filter id="crest" x="-.1" y="-.1" width="1.2" height="1.2"><feColorMatrix type="matrix" values=".4 .4 .2 0 .30 .4 .4 .2 0 .34 .4 .4 .2 0 .40 0 0 0 1 0"/></filter>'+
+    '</defs><rect width="1920" height="1080" fill="url(#bg)"/><ellipse cx="1320" cy="370" rx="840" ry="650" fill="url(#halo)"/>'+
+    '<path d="M0 460Q930 750 1920 390V790Q960 985 0 750Z" fill="#060d19" opacity=".42"/>'+stands+
+    '<path d="M1060 182Q1550 35 1920 12" fill="none" stroke="'+accent+'" stroke-width="34" opacity=".19" filter="url(#blur)"/>'+lights+
+    '<path d="M-50 790Q800 1050 1970 625L1970 830Q890 1095-50 850Z" fill="url(#wave)" opacity=".30"/>'+
+    '<path d="M-40 760Q690 1080 1960 630" fill="none" stroke="'+accent+'" stroke-width="18" opacity=".32" filter="url(#blur)"/>'+
+    '<path d="M-40 760Q690 1080 1960 630" fill="none" stroke="url(#wave)" stroke-width="3"/>'+
+    '<path d="M-50 285Q610 -120 1250 120T1970 42" fill="none" stroke="url(#wave)" stroke-width="7" opacity=".85"/>'+
+    '<path d="M-50 285Q610 -120 1250 120T1970 42" fill="none" stroke="'+accent+'" stroke-width="28" opacity=".18" filter="url(#blur)"/>'+
+    image(home,80,85,720,720,.17,"crest")+image(away,1350,90,600,650,.22,"crest")+
+    '<rect width="1920" height="1080" fill="url(#left)"/>'+
+    '<ellipse cx="1140" cy="430" rx="350" ry="330" fill="url(#halo)"/>'+
+    (league?image(league,890,160,510,510):fallback)+
+    '<rect y="735" width="1920" height="345" fill="url(#bottom)"/></svg>');
+}
+let premiumPreviewCache=null,premiumPreviewPending=null;
+app.get("/artwork/hero-preview-v3.jpg",async(req,res)=>{
+  try{
+    if(!premiumPreviewCache||premiumPreviewCache.expires<Date.now()){
+      if(!premiumPreviewPending)premiumPreviewPending=scheduleArtwork(async()=>{
+        const [league,home,away]=await Promise.all([premiumHeroLogo("leagues",135),premiumHeroLogo("teams",895),premiumHeroLogo("teams",496)].map(p=>p.catch(()=>null)));
+        const buffer=await sharp(premiumHeroSvg(135,league,home,away),{limitInputPixels:4000000}).jpeg({quality:91,chromaSubsampling:"4:4:4"}).toBuffer();
+        premiumPreviewCache={buffer,expires:Date.now()+(league&&home&&away?86400000:60000)};
+        console.log("HERO_PREVIEW_V3",JSON.stringify({league:!!league,home:!!home,away:!!away,bytes:buffer.length}));
+        return premiumPreviewCache;
+      }).finally(()=>{premiumPreviewPending=null;});
+      await premiumPreviewPending;
+    }
+    res.set("Cache-Control","public,max-age=60");return res.type("jpeg").send(premiumPreviewCache.buffer);
+  }catch{res.set("Cache-Control","no-store");return res.sendStatus(503);}
+});
+
 
 function eventToMeta(event) {
 
