@@ -1969,7 +1969,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v1\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[12]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2216,7 +2216,7 @@ function leagueHeroForEvent(event){
     rememberBounded(heroResolutionLog,key,signature,300);
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
   }
-  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v1/"+id+".jpg" : undefined;
+  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v2/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
   const [name,base,accent]=heroLeagues[id];
@@ -2283,6 +2283,17 @@ app.get("/artwork/league-hero-v1/:id.jpg",(req,res)=>{
   return serveLeagueHero(req,res,Number(req.params.id));
 });
 app.get("/artwork/hero-preview-v2.jpg",(req,res)=>serveLeagueHero(req,res,135));
+
+app.get("/artwork/league-hero-v2/:id.jpg",(req,res)=>{
+  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
+  const id=Number(req.params.id);
+  if(!Object.prototype.hasOwnProperty.call(heroLeagues,id))return res.sendStatus(404);
+  const file=require("path").join(__dirname,"assets","league-heroes-v2",id+".jpg");
+  res.sendFile(file,{maxAge:86400000,immutable:true},err=>{
+    if(err&&!res.headersSent){console.warn("STATIC_HERO_FALLBACK",id);return serveLeagueHero(req,res,id);}
+  });
+});
+
 
 // Isolated preview: no changes to live hero URLs, event metadata or catalog artwork.
 async function premiumHeroLogo(kind,id){
