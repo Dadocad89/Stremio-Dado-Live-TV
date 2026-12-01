@@ -2863,17 +2863,10 @@ app.get(
       const config=requestSettings(req,res);if(!config)return;
       const events = config.catalogs.includes("football")?(await getCachedCatalog()).filter(e=>eventAllowed(e,config)):[];
 
-      // Advertise the same static HERO URL before opening details. Do not fetch
-      // any new provider data or generate artwork in the catalog request.
-      const heroStart=process.hrtime.bigint();
-      let heroes=0;
-      const metas=events.map(event=>{
-        const meta=eventToMeta(event);
-        const background=leagueHeroForEvent(event,true);
-        if(background){meta.background=background;heroes++;}
-        return meta;
-      });
-      console.log("HERO_CATALOG_READY",JSON.stringify({events:metas.length,heroes,ms:Math.round(Number(process.hrtime.bigint()-heroStart)/1e5)/10}));
+      // Keep original match posters in the catalog. Nuvio webOS uses catalog
+      // backgrounds as landscape cards; competition HERO is detail-only.
+      // Static optimized HERO files and their HTTP cache remain unchanged.
+      const metas=events.map(eventToMeta);
       res.json({metas});
 
 
@@ -2987,7 +2980,7 @@ app.get(
 
         meta: {
           ...eventToMeta(event),
-          // Keep detail HERO consistent with the catalog while preserving the original poster.
+          // Serve the optimized competition HERO only in match details.
           background: leagueHeroForEvent(event)
         }
       });
