@@ -89,17 +89,26 @@ async function cleanLogo(bytes){
 }
 async function main(){
  await fs.mkdir(out,{recursive:true});
- const source=await retry(stadiumURL);
- const photo=await sharp(source,{limitInputPixels:12000000}).resize(1920,1080,{fit:"cover"}).grayscale().jpeg({quality:86}).toBuffer();
+ let photo=null;
+ // Copa America is not in the supplied collection; the existing runtime fallback remains available.
+ if(await fs.access(path.join(out,"2.jpg")).then(()=>true,()=>false)){
+   const expected=[1, 2, 3, 4, 5, 6, 10, 11, 13, 15, 39, 45, 61, 66, 78, 88, 94, 135, 136, 137, 140, 143, 531, 547, 848, 960];
+   await Promise.all(expected.map(id=>fs.access(path.join(out,id+".jpg"))));
+   console.log("STATIC_HERO_COLLECTION_PRESENT", "Using supplied assets; missing legacy HERO uses runtime fallback");return;
+ }
  for(const id of Object.keys(leagues)){
    const target=path.join(out,id+".jpg");
    try{await fs.access(target);console.log("STATIC_HERO_PRESERVED",id);continue;}catch(e){if(e.code!=="ENOENT")throw e;}
-   const raw=await retry("https://media.api-sports.io/football/leagues/"+id+".png");
-   const logo=await cleanLogo(raw);
-   const jpg=await sharp(art(id,logo.png,photo,logo.light),{limitInputPixels:4000000}).jpeg({quality:91,chromaSubsampling:"4:4:4"}).toBuffer();
-   const meta=await sharp(jpg).metadata();if(meta.width!==1920||meta.height!==1080)throw Error("wrong artwork dimensions");
-   await fs.writeFile(path.join(out,id+".jpg"),jpg);
-   console.log("STATIC_HERO",id,leagues[id][0],jpg.length);
+   // Legacy generated assets are optional; curated HERO files are never regenerated.
+   try {
+     if(!photo){const source=await retry(stadiumURL);photo=await sharp(source,{limitInputPixels:12000000}).resize(1920,1080,{fit:"cover"}).grayscale().jpeg({quality:86}).toBuffer();}
+     const raw=await retry("https://media.api-sports.io/football/leagues/"+id+".png");
+     const logo=await cleanLogo(raw);
+     const jpg=await sharp(art(id,logo.png,photo,logo.light),{limitInputPixels:4000000}).jpeg({quality:91,chromaSubsampling:"4:4:4"}).toBuffer();
+     const meta=await sharp(jpg).metadata();if(meta.width!==1920||meta.height!==1080)throw Error("wrong artwork dimensions");
+     await fs.writeFile(path.join(out,id+".jpg"),jpg);
+     console.log("STATIC_HERO",id,leagues[id][0],jpg.length);
+   }catch(e){console.warn("STATIC_HERO_OPTIONAL_FALLBACK",id,e.message);}
  }
  console.log("STATIC_HERO_COMPLETE",Object.keys(leagues).length);
 }

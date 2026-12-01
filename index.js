@@ -767,7 +767,8 @@ function heroCompetitionCandidates(meta) {
       return id?[id]:[];
     });
   }
-  return [...new Set(values.flatMap(v=>collect(v)))];
+  const structured=[...new Set(values.slice(0,7).flatMap(v=>collect(v)))];
+  return structured.length?structured:[...new Set(values.slice(7).flatMap(v=>collect(v)))];
 }
 function mergeHeroCompetitionIds(a,b) { return [...new Set([...(a||[]),...(b||[])])]; }
 
@@ -1970,7 +1971,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[123]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[1234]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2167,6 +2168,16 @@ app.get(["/artwork/v1/:id.jpg", "/artwork/v2/:id.jpg", "/artwork/v3/:id.jpg", "/
 
 /* Competition-only hero: independent of posters and match artwork. */
 const heroLeagues = Object.freeze({
+  4:["UEFA EURO","#1c376c","#8ab9ff"],
+  6:["AFRICA CUP OF NATIONS","#165b3d","#85d468"],
+  10:["AMICHEVOLE","#10485c","#73d8ef"],
+  15:["FIFA CLUB WORLD CUP","#4e3515","#f5d378"],
+  45:["FA CUP","#76202e","#ff6670"],
+  66:["COUPE DE FRANCE","#12376c","#81b7ff"],
+  143:["COPA DEL REY","#702333","#ffbc47"],
+  531:["UEFA SUPER CUP","#233a60","#94c4ff"],
+  547:["SUPERCOPPA ITALIANA","#173d81","#29baff"],
+  960:["EUROPEAN QUALIFIERS","#3d4066","#a8bfff"],
   1:["FIFA WORLD CUP","#274e78","#6ed1ff"],
   2:["CHAMPIONS LEAGUE","#17296b","#638dff"],
   3:["EUROPA LEAGUE","#663014","#ff9c36"],
@@ -2189,26 +2200,45 @@ const leagueHeroCache=new Map(), leagueHeroInFlight=new Map();
 // Accept common localized aliases for hero matching only.
 function heroCompetitionId(value) {
   const label=sportText(cleanPosterText(value));
-  if(!label || /\b(?:women|femminile|youth|under|qualif\w*|friendly|amichevole|reserve|reserves|u19|u21|u23|2 bundesliga|bundesliga 2)\b/.test(label))return null;
-  const original=competitionLogoId(value);
-  if(original)return original;
-  const aliases=[
-    [/\b(?:serie a enilive|serie a tim|italian serie a|serie a italy|serie a italia)\b/,135],
+  if(!label || isOtherSport(label) || /\b(?:women|woman|womens|female|femminile|femminili|femenino|femenina|feminino|feminine|feminin|frauen|ladies|youth|giovanili|primavera|academy|under|reserves?|u\s?(?:15|16|17|18|19|20|21|22|23)|2 bundesliga|bundesliga 2|ligue 2|laliga 2|segunda division|liga portugal 2)\b/.test(label))return null;
+  if(/\b(?:brazil|brasil|brasileiro|ecuador)\b/.test(label)&&/\bserie [ab]\b/.test(label))return null;
+  const qualifying=/\b(?:qualif\w*|qualifying|eliminatorias|eliminatoires|qualificazione|qualificazioni)\b/.test(label);
+  if(qualifying){
+    return /\b(?:european qualifiers|european qualification|european qualifying|qualificazioni europee|qualificazioni mondiali europa|world cup qualif\w* (?:europe|uefa)|world cup qualifying (?:europe|uefa)|(?:uefa|europe) (?:fifa )?world cup qualif\w*|euro(?:pean)? (?:championship )?qualif\w*|qualificazioni (?:agli )?europei|qualificazioni mondiali (?:uefa|europee)|eliminatorias europeas|eliminatoires europeennes)\b/.test(label)?960:null;
+  }
+  const rules=[
+    [/\b(?:fifa club world cup|club world cup|mondiale per club|mondiali per club|coppa del mondo per club|mundial de clubes|coupe du monde des clubs)\b/,15],
+    [/\b(?:uefa super cup|uefa supercup|supercoppa europea|super coupe europeenne|supercopa de europa)\b/,531],
+    [/\b(?:supercoppa italiana|italian super cup|italian supercoppa|italy super cup|italy supercup|supercoppa italia|supercoppa italiana di calcio|supercoppa frecciarossa)\b/,547],
+    [/\b(?:coupe de france|coppa di francia|french cup|france cup)\b/,66],
+    [/\b(?:fa cup|emirates fa cup|coppa d inghilterra)\b/,45],
+    [/\b(?:copa del rey|spanish cup|coppa del re)\b/,143],
+    [/\b(?:africa cup of nations|african cup of nations|afcon|coppa d africa|coppa africa|coupe d afrique des nations)\b/,6],
+    [/\b(?:friendlies|friendly|amichevole|amichevoli|amistoso|amistosos|match amical|matchs amicaux)\b/,10],
+    [/\b(?:uefa euro(?: \d{4})?|euro \d{4}|europei(?: \d{4})?|uefa european championship|euro championship|european championship)\b/,4],
+    [/\b(?:uefa nations league|nations league|nation league)\b/,5],
+    [/\b(?:fifa world cup|mondiali di calcio|coppa del mondo|mondiale di calcio|world cup|coupe du monde)\b/,1],
+    [/\b(?:conmebol libertadores|copa libertadores|coppa libertadores|libertadores)\b/,13],
+    [/\b(?:conmebol sudamericana|copa sudamericana|coppa sudamericana|sudamericana)\b/,11],
+    [/\b(?:conmebol copa america|copa america|coppa america)\b/,9],
+    [/\b(?:serie a enilive|serie a tim|italian serie a|serie a italy|serie a italia|serie a)\b/,135],
     [/\b(?:serie bkt|serie b italy|serie b italia|serie b)\b/,136],
-    [/\b(?:laliga ea sports|la liga ea sports|spanish la liga|spain primera division|primera division espana|primera division spain|campeonato nacional de liga)\b/,140],
+    [/\b(?:laliga ea sports|la liga ea sports|spanish la liga|spain primera division|primera division espana|primera division spain|campeonato nacional de liga|laliga|la liga)\b/,140],
     [/\b(?:english premier league|premier league england|premier league)\b/,39],
-    [/\b(?:ligue 1 mcdonald s|ligue 1 france|french ligue 1)\b/,61],
-    [/\b(?:conmebol libertadores)\b/,13],
-    [/\b(?:conmebol sudamericana)\b/,11],
-    [/\b(?:conmebol copa america)\b/,9],
-    [/\b(?:serie a)\b(?!\s*(?:brazil|brasil|ecuador))/,135]
+    [/\b(?:ligue 1 mcdonald s|ligue 1 france|french ligue 1|ligue 1)\b/,61]
   ];
-  if(/\b(?:brazil|brasil|ecuador|brasileiro)\b/.test(label))return null;
-  return aliases.find(([pattern])=>pattern.test(label))?.[1]||null;
+  // Avoid assigning a men's senior HERO to unrelated regional competitions.
+  if(/\b(?:concacaf|afc|caf|ofc|asian|african|scottish|russian|ukrainian|egyptian|indian|canadian)\b/.test(label)&&! /\b(?:afcon|africa cup of nations|african cup of nations|coppa d africa|coupe d afrique des nations)\b/.test(label))return null;
+  const extra=rules.find(([pattern])=>pattern.test(label));
+  if(extra)return extra[1];
+  return competitionLogoId(value);
 }
 // Public fixture metadata only, independent of stream providers. ESPN's
 // scoreboard is undocumented; failures must never block the catalog.
 const heroCalendarLeagues=Object.freeze({
+  "eng.fa":45,"esp.copa_del_rey":143,"fra.coupe_de_france":66,"ita.super_cup":547,
+  "uefa.super_cup":531,"fifa.cwc":15,"uefa.euro":4,"fifa.friendly":10,"fifa.worldq.uefa":960,"uefa.euroq":960,
+  "caf.nations":6,
   "eng.1":39,"ger.1":78,"ita.1":135,"ita.2":136,"ita.coppa_italia":137,
   "esp.1":140,"fra.1":61,"ned.1":88,"uefa.europa.conf":848,
   "uefa.champions":2,"uefa.europa":3,"por.1":94,
@@ -2271,7 +2301,7 @@ function refreshHeroCalendar(){
           }
           fixtures++;
         }
-        heroCalendarCache.set(id,{records,expires:Date.now()+6*60*60*1000});
+        heroCalendarCache.set(slug,{records,expires:Date.now()+6*60*60*1000});
         succeeded++;
       }));
     }
@@ -2307,15 +2337,15 @@ function leagueHeroForEvent(event){
   const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
   const direct=explicit || (candidates.length===1?candidates[0]:null);
   const fromCalendar=direct?null:calendarHeroForEvent(event);
-  const fromEasySports=direct||fromCalendar?null:easySportsHeroForEvent(event);
-  const id=direct||fromCalendar||fromEasySports;
+  const fromEasySports=direct?null:easySportsHeroForEvent(event);
+  const id=direct||(fromCalendar&&fromEasySports&&fromCalendar!==fromEasySports?null:fromCalendar||fromEasySports);
   const key=event.key||event.name;
   const signature=JSON.stringify([id,explicit,candidates,fromCalendar,fromEasySports]);
   if(heroResolutionLog.get(key)!==signature){
     rememberBounded(heroResolutionLog,key,signature,300);
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
   }
-  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(curatedHeroIds.has(id)?3:2)+"/"+id+".jpg" : undefined;
+  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
   const [name,base,accent]=heroLeagues[id];
@@ -2385,9 +2415,9 @@ app.get("/artwork/hero-preview-v2.jpg",(req,res)=>serveLeagueHero(req,res,135));
 
 
 // Discover approved local HERO artwork by API-Football ID at startup.
-// Existing v3 URLs are preserved; newly added JPEGs automatically use v3
-// rather than a potentially cached v2 generated fallback.
-const curatedHeroIds=new Set([39,78,135,136,137,848,140,61,88]);
+// Existing v1-v3 URLs are preserved; new curated JPEGs use v4
+// rather than previously cached artwork.
+const curatedHeroIds=new Set();
 try {
   const heroDir=require("path").join(__dirname,"assets","league-heroes-v2");
   for(const entry of require("fs").readdirSync(heroDir,{withFileTypes:true})){
@@ -2398,6 +2428,16 @@ try {
 }catch(err){
   console.warn("HERO_ASSET_DISCOVERY",err.code||"error");
 }
+// New collection: versioned path invalidates all previously cached HERO images.
+app.get("/artwork/league-hero-v4/:id.jpg",(req,res)=>{
+ if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
+ const id=Number(req.params.id);
+ if(!curatedHeroIds.has(id))return res.sendStatus(404);
+ const file=require("path").join(__dirname,"assets","league-heroes-v2",id+".jpg");
+ return res.sendFile(file,{maxAge:7*86400000},err=>{
+  if(err&&!res.headersSent){res.set("Cache-Control","no-store");return res.sendStatus(404);}
+ });
+});
 app.get("/artwork/league-hero-v3/:id.jpg",(req,res)=>{
  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
  const id=Number(req.params.id);
