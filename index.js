@@ -23,7 +23,7 @@ app.use((req,res,next)=>{
 // Temporary HERO client diagnostic: only normalized device hints; no URLs, IPs or credentials.
 app.use((req,res,next)=>{
   if(req.method!=="GET"&&req.method!=="HEAD")return next();
-  const kind=/\/meta\/tv\/[^/]+\.json$/.test(req.path)?"meta":/^\/artwork\/league-hero-v[1-4]\/\d{1,4}\.jpg$/.test(req.path)?"image":null;
+  const kind=/\/meta\/tv\/[^/]+\.json$/.test(req.path)?"meta":/^\/artwork\/league-hero-v[1-5]\/\d{1,4}\.jpg$/.test(req.path)?"image":null;
   if(!kind)return next();
   const ua=String(req.headers["user-agent"]||"").slice(0,512);
   const platform=String(req.headers["sec-ch-ua-platform"]||"").toLowerCase();
@@ -32,6 +32,11 @@ app.use((req,res,next)=>{
   const hints={kind,family,mobile,okhttp:/okhttp/i.test(ua),nuvio:/nuvio/i.test(ua),webos:/webos|web0s|netcast/i.test(ua),android:/android/i.test(ua),tv:/android tv|google tv|smart-tv|smarttv|tizen/i.test(ua)};
   if(kind==="image")hints.hero=Number(req.path.match(/(\d{1,4})\.jpg$/)[1]);
   console.log("HERO_CLIENT_DIAG",JSON.stringify(hints));
+  const started=process.hrtime.bigint();
+  res.once("finish",()=>{
+    const ms=Number(process.hrtime.bigint()-started)/1e6;
+    console.log("HERO_REQUEST_TIME",JSON.stringify({kind,family,hero:hints.hero,status:res.statusCode,ms:Math.round(ms*10)/10,bytes:Number(res.getHeader("Content-Length"))||0}));
+  });
   next();
 });
 
@@ -1986,7 +1991,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[1234]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2384,7 +2389,7 @@ function leagueHeroForEvent(event){
     rememberBounded(heroResolutionLog,key,signature,300);
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
-  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
+  return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
   const [name,base,accent]=heroLeagues[id];
@@ -2467,6 +2472,30 @@ try {
 }catch(err){
   console.warn("HERO_ASSET_DISCOVERY",err.code||"error");
 }
+// Optimized full-resolution copies are generated during the build, never on request.
+const fastHeroDir=require("path").join(__dirname,"assets","league-heroes-fast-v1");
+const fastHeroIds=new Set();
+try{
+  for(const entry of require("fs").readdirSync(fastHeroDir,{withFileTypes:true})){
+    if(!entry.isFile()||!/^\d{1,4}\.jpg$/.test(entry.name))continue;
+    const id=Number(entry.name.slice(0,-4));
+    if(curatedHeroIds.has(id))fastHeroIds.add(id);
+  }
+}catch(error){if(error.code!=="ENOENT")console.warn("HERO_FAST_DISCOVERY",error.code||"error");}
+console.log("HERO_FAST_READY",JSON.stringify({optimized:fastHeroIds.size,originals:curatedHeroIds.size}));
+app.get("/artwork/league-hero-v5/:id.jpg",(req,res)=>{
+  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
+  const id=Number(req.params.id);
+  if(!curatedHeroIds.has(id))return res.sendStatus(404);
+  const original=require("path").join(__dirname,"assets","league-heroes-v2",id+".jpg");
+  const fallback=()=>res.sendFile(original,{maxAge:7*86400000},err=>{
+    if(err&&!res.headersSent){res.set("Cache-Control","no-store");return res.sendStatus(404);}
+  });
+  if(!fastHeroIds.has(id))return fallback();
+  return res.sendFile(require("path").join(fastHeroDir,id+".jpg"),{maxAge:7*86400000},err=>{
+    if(err&&!res.headersSent)return fallback();
+  });
+});
 // New collection: versioned path invalidates all previously cached HERO images.
 app.get("/artwork/league-hero-v4/:id.jpg",(req,res)=>{
  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);

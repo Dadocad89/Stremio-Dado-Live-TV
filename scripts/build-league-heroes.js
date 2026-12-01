@@ -87,6 +87,32 @@ async function cleanLogo(bytes){
  const png=await sharp(data,{raw:{width:w,height:h,channels:4}}).extract({left:minX,top:minY,width:maxX-minX+1,height:maxY-minY+1}).png().toBuffer();
  return {png,light:bright/n>135};
 }
+// Build-time full-resolution JPEG copies. Keep originals and use a copy only when
+// the savings are substantial; never resize, crop or change chroma sampling.
+async function buildFastHeroes(ids){
+ const fastOut=path.join(__dirname,"..","assets","league-heroes-fast-v1");
+ await fs.rm(fastOut,{recursive:true,force:true});
+ await fs.mkdir(fastOut,{recursive:true});
+ let before=0,after=0,optimized=0;
+ for(const id of ids){
+   const source=await fs.readFile(path.join(out,id+".jpg"));
+   before+=source.length;
+   let selected=source.length;
+   try{
+     const image=sharp(source,{limitInputPixels:30000000});
+     const original=await image.metadata();
+     const copy=await image.jpeg({quality:92,chromaSubsampling:"4:4:4",mozjpeg:true,progressive:false}).toBuffer();
+     const result=await sharp(copy).metadata();
+     if(result.width!==original.width||result.height!==original.height)throw Error("resolution changed");
+     if(copy.length<=source.length*0.85){
+       await fs.writeFile(path.join(fastOut,id+".jpg"),copy);
+       selected=copy.length;optimized++;
+     }
+   }catch(error){console.warn("HERO_FAST_KEEP_ORIGINAL",id,error.message);}
+   after+=selected;
+ }
+ console.log("HERO_FAST_BUILD",JSON.stringify({optimized,total:ids.length,before,after,savedPercent:Math.round((1-after/before)*100)}));
+}
 async function main(){
  await fs.mkdir(out,{recursive:true});
  let photo=null;
@@ -94,6 +120,7 @@ async function main(){
  if(await fs.access(path.join(out,"2.jpg")).then(()=>true,()=>false)){
    const expected=[1, 2, 3, 4, 5, 6, 10, 11, 13, 15, 39, 45, 48, 61, 66, 78, 81, 88, 94, 135, 136, 137, 140, 143, 531, 547, 848, 960];
    await Promise.all(expected.map(id=>fs.access(path.join(out,id+".jpg"))));
+   await buildFastHeroes(expected);
    console.log("STATIC_HERO_COLLECTION_PRESENT", "Using supplied assets; missing legacy HERO uses runtime fallback");return;
  }
  for(const id of Object.keys(leagues)){
