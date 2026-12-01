@@ -92,7 +92,7 @@ async function main(){
  let photo=null;
  // Copa America is not in the supplied collection; the existing runtime fallback remains available.
  if(await fs.access(path.join(out,"2.jpg")).then(()=>true,()=>false)){
-   const expected=[1, 2, 3, 4, 5, 6, 10, 11, 13, 15, 39, 45, 61, 66, 78, 88, 94, 135, 136, 137, 140, 143, 531, 547, 848, 960];
+   const expected=[1, 2, 3, 4, 5, 6, 10, 11, 13, 15, 39, 45, 48, 61, 66, 78, 81, 88, 94, 135, 136, 137, 140, 143, 531, 547, 848, 960];
    await Promise.all(expected.map(id=>fs.access(path.join(out,id+".jpg"))));
    console.log("STATIC_HERO_COLLECTION_PRESENT", "Using supplied assets; missing legacy HERO uses runtime fallback");return;
  }

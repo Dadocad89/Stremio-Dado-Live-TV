@@ -2168,6 +2168,8 @@ app.get(["/artwork/v1/:id.jpg", "/artwork/v2/:id.jpg", "/artwork/v3/:id.jpg", "/
 
 /* Competition-only hero: independent of posters and match artwork. */
 const heroLeagues = Object.freeze({
+  48:["CARABAO CUP","#08613f","#dfc346"],
+  81:["DFB-POKAL","#55401c","#edc65d"],
   4:["UEFA EURO","#1c376c","#8ab9ff"],
   6:["AFRICA CUP OF NATIONS","#165b3d","#85d468"],
   10:["AMICHEVOLE","#10485c","#73d8ef"],
@@ -2207,6 +2209,8 @@ function heroCompetitionId(value) {
     return /\b(?:european qualifiers|european qualification|european qualifying|qualificazioni europee|qualificazioni mondiali europa|world cup qualif\w* (?:europe|uefa)|world cup qualifying (?:europe|uefa)|(?:uefa|europe) (?:fifa )?world cup qualif\w*|euro(?:pean)? (?:championship )?qualif\w*|qualificazioni (?:agli )?europei|qualificazioni mondiali (?:uefa|europee)|eliminatorias europeas|eliminatoires europeennes)\b/.test(label)?960:null;
   }
   const rules=[
+    [/\b(?:carabao cup|efl cup|english league cup|england league cup|football league cup|coppa di lega inglese|coppa della lega inglese|coppa di lega d inghilterra|coppa di lega in inghilterra)\b/,48],
+    [/\b(?:dfb pokal|dfb cup|german cup|germany cup|coppa di germania|coppa tedesca|coupe d allemagne)\b/,81],
     [/\b(?:fifa club world cup|club world cup|mondiale per club|mondiali per club|coppa del mondo per club|mundial de clubes|coupe du monde des clubs)\b/,15],
     [/\b(?:uefa super cup|uefa supercup|supercoppa europea|super coupe europeenne|supercopa de europa)\b/,531],
     [/\b(?:supercoppa italiana|italian super cup|italian supercoppa|italy super cup|italy supercup|supercoppa italia|supercoppa italiana di calcio|supercoppa frecciarossa)\b/,547],
@@ -2236,6 +2240,7 @@ function heroCompetitionId(value) {
 // Public fixture metadata only, independent of stream providers. ESPN's
 // scoreboard is undocumented; failures must never block the catalog.
 const heroCalendarLeagues=Object.freeze({
+  "eng.league_cup":48,"ger.dfb_pokal":81,
   "eng.fa":45,"esp.copa_del_rey":143,"fra.coupe_de_france":66,"ita.super_cup":547,
   "uefa.super_cup":531,"fifa.cwc":15,"uefa.euro":4,"fifa.friendly":10,"fifa.worldq.uefa":960,"uefa.euroq":960,
   "caf.nations":6,
