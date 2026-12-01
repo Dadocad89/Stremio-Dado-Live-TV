@@ -2284,34 +2284,53 @@ function refreshHeroCalendar(){
   if(heroCalendarPending)return heroCalendarPending;
   if(Date.now()<heroCalendarNext)return Promise.resolve();
   const now=Date.now(),day=86400000;
-  const dates=dayKey(now-day)+"-"+dayKey(now+3*day);
+  // ESPN may reject YYYYMMDD-YYYYMMDD; request calendar months instead.
+  const firstDay=dayKey(now-day), lastDay=dayKey(now+7*day);
+  const months=[...new Set(Array.from({length:9},(_,i)=>String(dayKey(now+(i-1)*day)).slice(0,6)))];
   heroCalendarNext=now+60000;
   const jobs=Object.entries(heroCalendarLeagues);
   const work=(async()=>{
     let succeeded=0,fixtures=0;
+    const failures=[];
     for(let i=0;i<jobs.length;i+=6){
       await Promise.allSettled(jobs.slice(i,i+6).map(async([slug,id])=>{
-        const url="https://site.api.espn.com/apis/site/v2/sports/soccer/"+slug+"/scoreboard?dates="+dates+"&limit=100";
-        const data=await getJsonRaw(url,3500);
-        if(!Array.isArray(data?.events))return;
-        const records=new Map();
-        for(const fixture of data.events){
+        const records=new Map(), seen=new Set();
+        let complete=true, usable=false;
+        for(const month of months){
+          let data;
+          try {
+            const url="https://site.api.espn.com/apis/site/v2/sports/soccer/"+slug+"/scoreboard?dates="+month+"&limit=1000";
+            data=await getJsonRaw(url,6500);
+            if(!Array.isArray(data?.events))throw Error("Missing events array");
+            usable=true;
+          } catch(error) {
+            complete=false;
+            failures.push({slug,month,error:String(error.message||error).slice(0,100)});
+            continue;
+          }
+          for(const fixture of data.events){
           const start=Date.parse(fixture.date||fixture.competitions?.[0]?.date||"");
           if(!Number.isFinite(start)||fixture.status?.type?.completed||
              /cancel|postpon|abandon/i.test(fixture.status?.type?.name||""))continue;
-          if(dayKey(start)<dayKey(now-day)||dayKey(start)>dayKey(now+3*day))continue;
+          if(dayKey(start)<firstDay||dayKey(start)>lastDay)continue;
+          const fixtureKey=String(fixture.id||calendarEventKeys(fixture).join(",")+":"+start);
+          if(seen.has(fixtureKey))continue;seen.add(fixtureKey);
           for(const key of calendarEventKeys(fixture)){
             if(!records.has(key))records.set(key,[]);
             records.get(key).push({id,start});
           }
           fixtures++;
+          }
         }
-        heroCalendarCache.set(slug,{records,expires:Date.now()+6*60*60*1000});
-        succeeded++;
+        // Keep a previous good index when a refresh is incomplete.
+        if(complete||usable&&!heroCalendarCache.has(slug)){
+          heroCalendarCache.set(slug,{records,expires:Date.now()+6*60*60*1000});
+        }
+        if(complete&&usable)succeeded++;
       }));
     }
     heroCalendarNext=Date.now()+(succeeded===jobs.length?15*60*1000:3*60*1000);
-    console.log("HERO_CALENDAR",JSON.stringify({succeeded,total:jobs.length,fixtures}));
+    console.log("HERO_CALENDAR",JSON.stringify({succeeded,total:jobs.length,fixtures,months,failures:failures.slice(0,5),failureCount:failures.length}));
   })().finally(()=>{heroCalendarPending=null;});
   heroCalendarPending=work;return work;
 }
@@ -2327,7 +2346,7 @@ function calendarHeroForEvent(event){
     for(const row of entry.records.get(key)||[]){
       const matching=timings.length
         ?timings.some(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||Math.abs(t.start-row.start)<=2*60*60*1000))
-        :dayKey(row.start)===dayKey(now)&&row.start>=now-4*60*60*1000;
+        :row.start>=now-4*60*60*1000&&dayKey(row.start)<=dayKey(now+7*86400000);
       if(matching)matches.push(row.id);
     }
   }
@@ -2348,7 +2367,7 @@ function leagueHeroForEvent(event){
   const signature=JSON.stringify([id,explicit,candidates,fromCalendar,fromEasySports]);
   if(heroResolutionLog.get(key)!==signature){
     rememberBounded(heroResolutionLog,key,signature,300);
-    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,providers:(event.providers||[]).map(p=>p.source)}));
+    console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
