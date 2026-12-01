@@ -2198,6 +2198,9 @@ function heroCompetitionId(value) {
     [/\b(?:laliga ea sports|la liga ea sports|spanish la liga|spain primera division|primera division espana|primera division spain|campeonato nacional de liga)\b/,140],
     [/\b(?:english premier league|premier league england|premier league)\b/,39],
     [/\b(?:ligue 1 mcdonald s|ligue 1 france|french ligue 1)\b/,61],
+    [/\b(?:conmebol libertadores)\b/,13],
+    [/\b(?:conmebol sudamericana)\b/,11],
+    [/\b(?:conmebol copa america)\b/,9],
     [/\b(?:serie a)\b(?!\s*(?:brazil|brasil|ecuador))/,135]
   ];
   if(/\b(?:brazil|brasil|ecuador|brasileiro)\b/.test(label))return null;
@@ -2381,7 +2384,20 @@ app.get("/artwork/league-hero-v1/:id.jpg",(req,res)=>{
 app.get("/artwork/hero-preview-v2.jpg",(req,res)=>serveLeagueHero(req,res,135));
 
 
+// Discover approved local HERO artwork by API-Football ID at startup.
+// Existing v3 URLs are preserved; newly added JPEGs automatically use v3
+// rather than a potentially cached v2 generated fallback.
 const curatedHeroIds=new Set([39,78,135,136,137,848,140,61,88]);
+try {
+  const heroDir=require("path").join(__dirname,"assets","league-heroes-v2");
+  for(const entry of require("fs").readdirSync(heroDir,{withFileTypes:true})){
+    if(!entry.isFile()||!/^\d{1,4}\.jpg$/.test(entry.name))continue;
+    const id=Number(entry.name.slice(0,-4));
+    if(Object.prototype.hasOwnProperty.call(heroLeagues,id))curatedHeroIds.add(id);
+  }
+}catch(err){
+  console.warn("HERO_ASSET_DISCOVERY",err.code||"error");
+}
 app.get("/artwork/league-hero-v3/:id.jpg",(req,res)=>{
  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
  const id=Number(req.params.id);
