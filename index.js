@@ -746,11 +746,11 @@ function refreshEasySportsHeroIndex(base){
   })().finally(()=>esHeroPending.delete(base));
   esHeroPending.set(base,work);return work;
 }
-function easySportsHeroForEvent(event){
+function easySportsHeroForEvent(event,refresh=true){
   const base=sourceEnabled("es")?easySportsBase():null;
   if(!base)return null;
   const cached=esHeroIndexes.get(base);
-  if(!cached||cached.expires<Date.now())void refreshEasySportsHeroIndex(base).catch(()=>{});
+  if(refresh&&(!cached||cached.expires<Date.now()))void refreshEasySportsHeroIndex(base).catch(()=>{});
   return cached&&cached.expires+10*60*1000>Date.now()?heroFixtureMatch(cached.records,event):null;
 }
 
@@ -2375,20 +2375,21 @@ function calendarHeroForEvent(event){
 }
 
 const heroResolutionLog=new Map();
-function leagueHeroForEvent(event){
+function leagueHeroForEvent(event,catalogOnly=false){
   if((event.sport||"football")!=="football")return undefined;
   const explicit=heroCompetitionId(event.competition);
   const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
   const direct=explicit || (candidates.length===1?candidates[0]:null);
   const fromCalendar=direct?null:calendarHeroForEvent(event);
-  const fromEasySports=direct?null:easySportsHeroForEvent(event);
+  const fromEasySports=direct?null:easySportsHeroForEvent(event,!catalogOnly);
   const id=direct||(fromCalendar&&fromEasySports&&fromCalendar!==fromEasySports?null:fromCalendar||fromEasySports);
   const key=event.key||event.name;
   const signature=JSON.stringify([id,explicit,candidates,fromCalendar,fromEasySports]);
-  if(heroResolutionLog.get(key)!==signature){
+  if(!catalogOnly&&heroResolutionLog.get(key)!==signature){
     rememberBounded(heroResolutionLog,key,signature,300);
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
+  if(catalogOnly&&!curatedHeroIds.has(id))return undefined;
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
@@ -2862,13 +2863,18 @@ app.get(
       const config=requestSettings(req,res);if(!config)return;
       const events = config.catalogs.includes("football")?(await getCachedCatalog()).filter(e=>eventAllowed(e,config)):[];
 
-      res.json({
-
-        metas:
-          events.map(
-            eventToMeta
-          )
+      // Advertise the same static HERO URL before opening details. Do not fetch
+      // any new provider data or generate artwork in the catalog request.
+      const heroStart=process.hrtime.bigint();
+      let heroes=0;
+      const metas=events.map(event=>{
+        const meta=eventToMeta(event);
+        const background=leagueHeroForEvent(event,true);
+        if(background){meta.background=background;heroes++;}
+        return meta;
       });
+      console.log("HERO_CATALOG_READY",JSON.stringify({events:metas.length,heroes,ms:Math.round(Number(process.hrtime.bigint()-heroStart)/1e5)/10}));
+      res.json({metas});
 
 
     } catch (error) {
@@ -2981,7 +2987,7 @@ app.get(
 
         meta: {
           ...eventToMeta(event),
-          // HERO background is exclusively for the detail view, not catalog posters.
+          // Keep detail HERO consistent with the catalog while preserving the original poster.
           background: leagueHeroForEvent(event)
         }
       });
