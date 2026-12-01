@@ -20,6 +20,21 @@ app.use((req,res,next)=>{
   next();
 });
 
+// Temporary HERO client diagnostic: only normalized device hints; no URLs, IPs or credentials.
+app.use((req,res,next)=>{
+  if(req.method!=="GET"&&req.method!=="HEAD")return next();
+  const kind=/\/meta\/tv\/[^/]+\.json$/.test(req.path)?"meta":/^\/artwork\/league-hero-v[1-4]\/\d{1,4}\.jpg$/.test(req.path)?"image":null;
+  if(!kind)return next();
+  const ua=String(req.headers["user-agent"]||"").slice(0,512);
+  const platform=String(req.headers["sec-ch-ua-platform"]||"").toLowerCase();
+  const mobile=req.headers["sec-ch-ua-mobile"]==="?1";
+  const family=/webos|web0s|netcast/i.test(ua)||platform.includes("webos")?"webos":/android tv|google tv|smart-tv|smarttv|tizen|aft[bmst]/i.test(ua)?"tv":/android/i.test(ua)||platform.includes("android")?"android":/iphone|ipad|ipod/i.test(ua)||/ios/.test(platform)?"ios":/okhttp/i.test(ua)?"okhttp":/darwin|cfnetwork/i.test(ua)?"apple-network":/nuvio/i.test(ua)?"nuvio-unspecified":/mozilla|chrome|safari/i.test(ua)?"browser-unspecified":ua?"other":"missing";
+  const hints={kind,family,mobile,okhttp:/okhttp/i.test(ua),nuvio:/nuvio/i.test(ua),webos:/webos|web0s|netcast/i.test(ua),android:/android/i.test(ua),tv:/android tv|google tv|smart-tv|smarttv|tizen/i.test(ua)};
+  if(kind==="image")hints.hero=Number(req.path.match(/(\d{1,4})\.jpg$/)[1]);
+  console.log("HERO_CLIENT_DIAG",JSON.stringify(hints));
+  next();
+});
+
 const PORT = process.env.PORT || 3000;
 
 const STREMVERSE =
