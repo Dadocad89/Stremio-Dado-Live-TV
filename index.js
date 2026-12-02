@@ -2848,6 +2848,17 @@ app.get("/artwork/hero-preview-v4.jpg",async(req,res)=>{
   }catch(e){console.warn("HERO_PREVIEW_V4_FAILED",String(e.message||"error"));res.set("Cache-Control","no-store");return res.sendStatus(503);}
 });
 
+// Presentation only: keep provider event names, identity and routing unchanged.
+function footballDisplayName(event){
+  const name=event.name;
+  if(event.sport!=="football"||typeof name!=="string")return name;
+  const colon=name.indexOf(":");
+  if(colon<0)return name;
+  const prefix=name.slice(0,colon).trim(), rest=name.slice(colon+1).trim();
+  if(!heroCompetitionId(prefix)||getMatchSides(cleanPosterText(rest)).length!==2)return name;
+  return rest;
+}
+
 function eventToMeta(event) {
   const poster = artworkForMeta(event);
 
@@ -2862,7 +2873,7 @@ function eventToMeta(event) {
       "tv",
 
     name:
-      event.name,
+      footballDisplayName(event),
 
     poster,
     landscapePoster: event.landscapePoster || poster,
@@ -2874,8 +2885,7 @@ function eventToMeta(event) {
       `${event.sport==="tennis"?"🎾":event.sport==="motors"?"🏎️":"⚽"} ${event.name}`,
 
     releaseInfo:
-      event.releaseInfo ||
-      undefined
+      event.sport==="football"?undefined:(event.releaseInfo || undefined)
   };
 }
 
