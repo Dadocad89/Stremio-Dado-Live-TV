@@ -797,21 +797,35 @@ function pickArtwork(meta, source) {
   const shapes = ["poster", "landscape", "square"];
   const shape = shapes.includes(meta.posterShape) ? meta.posterShape : null;
   const priority = { sv: 0, es: 1, hf: 2 }[source] ?? 3;
+  // Keep the landscape card independent from the portrait and competition HERO.
+  const landscapePoster = valid(meta.landscapePoster) ? meta.landscapePoster.trim()
+    : valid(meta.poster) && (shape || (source === "sv" ? "poster" : "landscape")) === "landscape" ? meta.poster.trim()
+    : !valid(meta.poster) && valid(meta.background) ? meta.background.trim() : null;
+  const landscapeRank = valid(meta.landscapePoster) ? priority
+    : landscapePoster && valid(meta.poster) ? 10 + priority : landscapePoster ? 20 + priority : Infinity;
+  const landscape = { landscapePoster, landscapeRank };
   if (valid(meta.poster)) return {
+    ...landscape,
     poster: meta.poster.trim(),
     posterShape: shape || (source === "sv" ? "poster" : "landscape"),
     posterRank: priority
   };
   if (valid(meta.background)) return {
+    ...landscape,
     poster: meta.background.trim(), posterShape: "landscape", posterRank: 10 + priority
   };
   if (valid(meta.logo)) return {
+    ...landscape,
     poster: meta.logo.trim(), posterShape: "square", posterRank: 20 + priority
   };
-  return { poster: null, posterShape: null, posterRank: Infinity };
+  return { ...landscape, poster: null, posterShape: null, posterRank: Infinity };
 }
 
 function preferArtwork(target, candidate) {
+  if (candidate.landscapePoster && (!target.landscapePoster || candidate.landscapeRank < target.landscapeRank)) {
+    target.landscapePoster = candidate.landscapePoster;
+    target.landscapeRank = candidate.landscapeRank;
+  }
   if (candidate.poster && (!target.poster || candidate.posterRank < target.posterRank)) {
     target.poster = candidate.poster;
     target.posterShape = candidate.posterShape;
@@ -1353,6 +1367,8 @@ async function getCatalogEvents(sport = 'football') {
         poster: event.poster,
         posterShape: event.posterShape,
         posterRank: event.posterRank,
+        landscapePoster: event.landscapePoster,
+        landscapeRank: event.landscapeRank,
         competition: event.competition,
         heroCompetitionIds: event.heroCompetitionIds || [],
         timings: [],
@@ -2644,6 +2660,7 @@ app.get("/artwork/hero-preview-v4.jpg",async(req,res)=>{
 });
 
 function eventToMeta(event) {
+  const poster = artworkForMeta(event);
 
   return {
 
@@ -2658,7 +2675,8 @@ function eventToMeta(event) {
     name:
       event.name,
 
-    poster: artworkForMeta(event),
+    poster,
+    landscapePoster: event.landscapePoster || poster,
 
     posterShape: "poster",
 
@@ -2863,10 +2881,14 @@ app.get(
       const config=requestSettings(req,res);if(!config)return;
       const events = config.catalogs.includes("football")?(await getCachedCatalog()).filter(e=>eventAllowed(e,config)):[];
 
-      // Keep original match posters in the catalog. Nuvio webOS uses catalog
-      // backgrounds as landscape cards; competition HERO is detail-only.
-      // Static optimized HERO files and their HTTP cache remain unchanged.
-      const metas=events.map(eventToMeta);
+      // Nuvio 1.5.4 separates landscapePoster from the HERO background.
+      // Only local curated HERO assets are advertised here: no on-demand rendering
+      // or additional network lookups on the catalog path.
+      const metas=events.map(event=>{
+        const meta=eventToMeta(event);
+        const background=meta.landscapePoster ? leagueHeroForEvent(event,true) : undefined;
+        return {...meta, ...(background ? {background} : {})};
+      });
       res.json({metas});
 
 
@@ -2980,7 +3002,7 @@ app.get(
 
         meta: {
           ...eventToMeta(event),
-          // Serve the optimized competition HERO only in match details.
+          // Resolve the full competition HERO in details, including non-curated fallbacks.
           background: leagueHeroForEvent(event)
         }
       });
