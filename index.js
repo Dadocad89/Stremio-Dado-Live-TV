@@ -2316,6 +2316,55 @@ function calendarEventKeys(fixture){
   });
   return [...new Set(names[0].flatMap(a=>names[1].map(b=>calendarPair(a,b))).filter(Boolean))];
 }
+// Temporary bounded fixture diagnostics; no provider URLs, credentials or stream data.
+function fixtureDiagBucket(){
+  return {count:0,week:0,phase:0,round:0,leg:0,precise:0,slugs:{},notes:{},series:{},numericFields:{},keys:{}};
+}
+function fixtureDiagCount(map,value){
+  if(typeof value!=="string"||!value.trim())return;
+  const key=value.trim().slice(0,100);
+  if(!Object.prototype.hasOwnProperty.call(map,key)&&Object.keys(map).length>=12)return;
+  if(["__proto__","constructor","prototype"].includes(key))return;
+  map[key]=(map[key]||0)+1;
+}
+function collectFixtureDiag(bucket,f,detail){
+  try{
+    const c=f?.competitions?.[0]||{};
+    bucket.count++;
+    if(Number.isInteger(f?.week?.number))bucket.week++;
+    if(detail.phase)bucket.phase++;
+    if(detail.round)bucket.round++;
+    if(detail.leg)bucket.leg++;
+    if(detail.precise)bucket.precise++;
+    fixtureDiagCount(bucket.slugs,f?.season?.slug);
+    fixtureDiagCount(bucket.notes,c.altGameNote);
+    fixtureDiagCount(bucket.series,c.series?.title);
+    for(const [scope,o] of [["event",f],["competition",c],["season",f?.season]]){
+      for(const [k,v] of Object.entries(o||{})){
+        if(/week|round|matchday|match_day|stage|group|leg/i.test(k)){
+          fixtureDiagCount(bucket.keys,scope+"."+k+":"+typeof v);
+          if(typeof v==="number"&&Number.isFinite(v))fixtureDiagCount(bucket.numericFields,scope+"."+k+"="+v);
+          else if(v&&typeof v==="object")for(const [field,n] of Object.entries(v)){
+            if(/^(number|value|name|slug|displayName|displayValue)$/i.test(field)&&["number","string"].includes(typeof n))fixtureDiagCount(bucket.numericFields,scope+"."+k+"."+field+"="+n);
+          }
+        }
+      }
+    }
+  }catch{}
+}
+const fixtureDetailDiagSeen=new Map();
+function logFixtureDetailDiag(event,row){
+  try{
+    const key=String(event.key||event.name||"");
+    const id=heroCompetitionId(event.competition)||null;
+    const signature=JSON.stringify([id,row?.id||null,!!row?.detail?.phase,!!row?.detail?.round,!!row?.detail?.leg]);
+    const now=Date.now(),prev=fixtureDetailDiagSeen.get(key);
+    if(prev&&prev.signature===signature&&now-prev.at<15*60000)return;
+    rememberBounded(fixtureDetailDiagSeen,key,{signature,at:now},150);
+    console.log("FIXTURE_DETAIL_DIAG",JSON.stringify({name:String(event.name||"").slice(0,140),id,matched:row?.id||null,phase:row?.detail?.phase||null,round:row?.detail?.round||null,leg:row?.detail?.leg||null,timings:(event.timings||[]).length,calendarCount:heroCalendarCache.size}));
+  }catch{}
+}
+
 function refreshHeroCalendar(){
   if(heroCalendarPending)return heroCalendarPending;
   if(Date.now()<heroCalendarNext)return Promise.resolve();
@@ -2332,6 +2381,7 @@ function refreshHeroCalendar(){
       await Promise.allSettled(jobs.slice(i,i+6).map(async([slug,id])=>{
         const records=new Map(), seen=new Set();
         let complete=true, usable=false;
+        const detailDiag=fixtureDiagBucket();
         for(const month of months){
           let data;
           try {
@@ -2351,9 +2401,11 @@ function refreshHeroCalendar(){
           if(dayKey(start)<firstDay||dayKey(start)>lastDay)continue;
           const fixtureKey=String(fixture.id||calendarEventKeys(fixture).join(",")+":"+start);
           if(seen.has(fixtureKey))continue;seen.add(fixtureKey);
+          const detail=fixtureDetailFields(fixture);
+          collectFixtureDiag(detailDiag,fixture,detail);
           for(const key of calendarEventKeys(fixture)){
             if(!records.has(key))records.set(key,[]);
-            records.get(key).push({id,start,detail:fixtureDetailFields(fixture)});
+            records.get(key).push({id,start,detail});
           }
           fixtures++;
           }
@@ -2362,6 +2414,7 @@ function refreshHeroCalendar(){
         if(complete||usable&&!heroCalendarCache.has(slug)){
           heroCalendarCache.set(slug,{records,expires:Date.now()+6*60*60*1000});
         }
+        try{console.log("FIXTURE_CALENDAR_DIAG",JSON.stringify({slug,id,complete,usable,...detailDiag}));}catch{}
         if(complete&&usable)succeeded++;
       }));
     }
@@ -2434,6 +2487,7 @@ function footballDetailDescription(event,now=Date.now()){
   if((event.sport||"football")!=="football")return fallback;
   try{
     const row=detailCalendarMatch(event);
+    logFixtureDetailDiag(event,row);
     const timings=(event.timings||[]).filter(t=>t&&timeVisible(t,now)&&Number.isFinite(t.start));
     const t=pickDisplayTiming(event,now);
     const consistent=t&&timings.every(x=>dayKey(x.start)===dayKey(t.start)&&(!x.precise||!t.precise||Math.abs(x.start-t.start)<=15*60*1000));
