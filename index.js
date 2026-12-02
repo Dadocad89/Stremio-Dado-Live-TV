@@ -23,7 +23,7 @@ app.use((req,res,next)=>{
 // Temporary HERO client diagnostic: only normalized device hints; no URLs, IPs or credentials.
 app.use((req,res,next)=>{
   if(req.method!=="GET"&&req.method!=="HEAD")return next();
-  const kind=/\/meta\/tv\/[^/]+\.json$/.test(req.path)?"meta":/^\/artwork\/league-hero-v[1-5]\/\d{1,4}\.jpg$/.test(req.path)?"image":null;
+  const kind=/\/meta\/tv\/[^/]+\.json$/.test(req.path)?"meta":/^\/artwork\/league-hero-v[1-6]\/\d{1,4}\.jpg$/.test(req.path)?"image":null;
   if(!kind)return next();
   const ua=String(req.headers["user-agent"]||"").slice(0,512);
   const platform=String(req.headers["sec-ch-ua-platform"]||"").toLowerCase();
@@ -2007,7 +2007,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(((req.method==="GET"||req.method==="HEAD")&&path==="/artwork/league-hero-mobile-v1/140.jpg")||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(((req.method==="GET"||req.method==="HEAD")&&path==="/artwork/league-hero-mobile-v1/140.jpg")||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2417,6 +2417,8 @@ function leagueHeroForEvent(event,catalogOnly=false,req=null){
   }
   if(catalogOnly&&!curatedHeroIds.has(id))return undefined;
   if(id===140&&mobileHeroPilot(req)&&mobileLaLigaReady)return ARTWORK_ORIGIN+"/artwork/league-hero-mobile-v1/140.jpg";
+  // Only the two replaced HERO images receive a fresh public cache key.
+  if((id===2||id===15)&&curatedHeroIds.has(id))return ARTWORK_ORIGIN+"/artwork/league-hero-v6/"+id+".jpg";
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
@@ -2518,9 +2520,10 @@ app.get("/artwork/league-hero-mobile-v1/140.jpg",(req,res)=>{
    if(err&&!res.headersSent){res.set("Cache-Control","no-store");return res.redirect(302,"/artwork/league-hero-v5/140.jpg");}
  });
 });
-app.get("/artwork/league-hero-v5/:id.jpg",(req,res)=>{
+app.get(["/artwork/league-hero-v5/:id.jpg","/artwork/league-hero-v6/:id.jpg"],(req,res)=>{
   if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
   const id=Number(req.params.id);
+  if(req.path.startsWith("/artwork/league-hero-v6/")&&id!==2&&id!==15)return res.sendStatus(404);
   if(!curatedHeroIds.has(id))return res.sendStatus(404);
   const original=require("path").join(__dirname,"assets","heroes-original",id+".jpg");
   const fallback=()=>res.sendFile(original,{maxAge:7*86400000},err=>{
