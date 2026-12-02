@@ -2353,7 +2353,7 @@ function refreshHeroCalendar(){
           if(seen.has(fixtureKey))continue;seen.add(fixtureKey);
           for(const key of calendarEventKeys(fixture)){
             if(!records.has(key))records.set(key,[]);
-            records.get(key).push({id,start});
+            records.get(key).push({id,start,detail:fixtureDetailFields(fixture)});
           }
           fixtures++;
           }
@@ -2388,6 +2388,72 @@ function calendarHeroForEvent(event){
   }
   const ids=[...new Set(matches)];
   return ids.length===1?ids[0]:null;
+}
+
+ // Optional detail-only enrichment. Never fetch data or alter catalog/stream selection here.
+function fixtureDetailFields(fixture){
+  const c=fixture?.competitions?.[0]||{};
+  const slug=typeof fixture?.season?.slug==="string"?fixture.season.slug.toLowerCase():"";
+  const labels={"league-phase":"Fase campionato","group-stage":"Fase a gironi","group-phase":"Fase a gironi","regular-season":"","round-of-64":"Trentaduesimi di finale","round-of-32":"Sedicesimi di finale","round-of-16":"Ottavi di finale","quarterfinals":"Quarti di finale","quarter-finals":"Quarti di finale","semifinals":"Semifinale","semi-finals":"Semifinale","final":"Finale","knockout-round-playoffs":"Play-off","third-place":"Finale 3º posto","third-place-match":"Finale 3º posto"};
+  const note=typeof c.altGameNote==="string"?c.altGameNote.split(",").slice(1).join(",").trim():"";
+  const group=note.match(/^Group\s+([A-Z][0-9]{0,2}|[0-9]{1,2})$/i);
+  const title=typeof c.series?.title==="string"?c.series.title.trim().toLowerCase().replace(/\s+/g,"-"):"";
+  const phase=group?"Girone "+group[1].toUpperCase():(labels[slug]||labels[title]||"");
+  const leg=c.leg?.value;
+  const week=fixture?.week?.number;
+  const knockout=/^(?:round-of-|quarter|semi|knockout)/.test(slug)||/^(?:round-of-|quarter|semi|knockout)/.test(title);
+  const round=Number.isInteger(week)&&week>=1&&week<=60&&!knockout&&!/finale|play-off/i.test(phase)?week:null;
+  return {phase,round,leg:knockout&&(leg===1||leg===2)?leg:null,
+    precise:fixture?.timeValid!==false&&c.timeValid!==false&&/T\d{2}:\d{2}/.test(String(fixture?.date||c.date||"")),
+    state:fixture?.status?.type?.state||c.status?.type?.state||null};
+}
+function detailCalendarMatch(event){
+  const sides=getMatchSides(cleanPosterText(event.name));
+  if(sides.length!==2||sides.some(x=>unwanted(x)||isReserveTeamSide(x)))return null;
+  const key=calendarPair(...sides.map(calendarTeamKey));if(!key)return null;
+  const explicit=heroCompetitionId(event.competition);
+  const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
+  const league=explicit||(candidates.length===1?candidates[0]:null);
+  const now=Date.now(),timings=(event.timings||[]).filter(t=>t&&timeVisible(t,now)&&Number.isFinite(t.start));
+  // Do not guess the fixture if both competition and date are unknown.
+  if(!timings.length&&!league)return null;
+  const matches=new Map();
+  for(const entry of heroCalendarCache.values()){
+    if(entry.expires<now)continue;
+    for(const row of entry.records.get(key)||[]){
+      if(league&&league!==row.id)continue;
+      if(timings.length&&!timings.every(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||!row.detail?.precise||Math.abs(t.start-row.start)<=2*60*60*1000)))continue;
+      if(!timings.length&&row.start<now-4*60*60*1000)continue;
+      matches.set(row.id+":"+row.start,row);
+    }
+  }
+  return matches.size===1?[...matches.values()][0]:null;
+}
+function footballDetailDescription(event,now=Date.now()){
+  const fallback=event.description||"⚽ "+event.name;
+  if((event.sport||"football")!=="football")return fallback;
+  try{
+    const row=detailCalendarMatch(event);
+    const timings=(event.timings||[]).filter(t=>t&&timeVisible(t,now)&&Number.isFinite(t.start));
+    const t=pickDisplayTiming(event,now);
+    const consistent=t&&timings.every(x=>dayKey(x.start)===dayKey(t.start)&&(!x.precise||!t.precise||Math.abs(x.start-t.start)<=15*60*1000));
+    // ESPN calendar time is preferred only for a uniquely matched fixture.
+    const start=row?.start??(consistent?t.start:null);
+    const precise=row?.detail?.precise===true||(!row&&consistent&&t.precise);
+    const lines=[];
+    if(Number.isFinite(start)){
+      const date=new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(start);
+      lines.push(date.charAt(0).toUpperCase()+date.slice(1)+(precise?" · Calcio d'inizio: "+new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(start):" · Orario da confermare"));
+    }
+    const d=row?.detail;
+    if(d){
+      const stage=[d.phase,d.round?d.round+"ª giornata":"",d.leg===1?"Andata":d.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
+      if(stage)lines.push(stage);
+    }
+    // A cached ESPN live state is not a real-time confirmation. Do not infer live from kickoff.
+    if(Number.isFinite(start)&&precise&&start>now)lines.push("In programma");
+    return lines.length?lines.join(" | "):fallback;
+  }catch{return fallback;}
 }
 
 const heroResolutionLog=new Map();
@@ -3023,6 +3089,7 @@ app.get(
 
         meta: {
           ...eventToMeta(event),
+          ...(event.sport==="football"?{description:footballDetailDescription(event)}:{}),
           // Resolve the full competition HERO in details, including non-curated fallbacks.
           background: leagueHeroForEvent(event,false,req)
         }
