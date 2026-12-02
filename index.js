@@ -1372,6 +1372,7 @@ async function getCatalogEvents(sport = 'football') {
         competition: event.competition,
         heroCompetitionIds: event.heroCompetitionIds || [],
         timings: [],
+        fixtureEvidence: [],
 
         description:
           event.description,
@@ -1392,6 +1393,10 @@ async function getCatalogEvents(sport = 'football') {
     if (!item.competition && event.competition) item.competition = event.competition;
     item.heroCompetitionIds=mergeHeroCompetitionIds(item.heroCompetitionIds,event.heroCompetitionIds);
     item.timings.push(event.timing);
+    if(sport==='football'){
+      const sides=getMatchSides(cleanPosterText(event.name)).map(openFootballTeamKey);
+      if(sides.length===2&&sides[0]&&sides[1]&&sides[0]!==sides[1])item.fixtureEvidence.push({source:event.source,league:heroCompetitionId(event.competition),home:sides[0],away:sides[1]});
+    }
 
 
     item.providers.push({
@@ -2337,7 +2342,7 @@ function openFootballTeamKey(value){
     "rc deportivo la coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna",
     "rcd espanyol barcelona":"espanyol","espanyol barcelona":"espanyol","rayo vallecano madrid":"rayo vallecano",
     "real betis balompie":"real betis","real racing santander":"racing santander","racing santander":"racing santander",
-    "real sociedad":"real sociedad","levante ud":"levante","athletic bilbao":"athletic",
+    "real sociedad":"real sociedad","levante ud":"levante","athletic bilbao":"athletic","real betis seville":"real betis","racing club santander":"racing santander","rcd espanyol":"espanyol","rc deportivo coruna":"deportivo coruna",
     "1 koln":"koln","cologne":"koln","1 union berlin":"union berlin","1 fsv mainz 05":"mainz","mainz 05":"mainz",
     "bayer leverkusen":"bayer leverkusen","schalke":"schalke","hamburger sv":"hamburg","hamburg sv":"hamburg",
     "sc freiburg":"freiburg","sc paderborn 07":"paderborn","paderborn 07":"paderborn",
@@ -2371,10 +2376,10 @@ function openFootballIndex(data,total){
     }
     const key=calendarPair(a,b);
     if(!pairs.has(key))pairs.set(key,[]);
-    pairs.get(key).push({round,day});
+    pairs.get(key).push({round,day,home:a,away:b});
     rounds.set(round,(rounds.get(round)||0)+1);
   }
-  if(teams.size!==total/2+1||rounds.size!==total||[...rounds.values()].some(n=>n!==teams.size/2)||[...pairs.values()].some(v=>v.length!==2||(v[0].round<=total/2)===(v[1].round<=total/2)))throw Error("Incomplete or unexpected competition format");
+  if(teams.size!==total/2+1||rounds.size!==total||[...rounds.values()].some(n=>n!==teams.size/2)||[...pairs.values()].some(v=>v.length!==2||v[0].home!==v[1].away||v[0].away!==v[1].home||(v[0].round<=total/2)===(v[1].round<=total/2)))throw Error("Incomplete or unexpected competition format");
   return pairs;
 }
 function refreshOpenFootballRounds(){
@@ -2397,22 +2402,49 @@ function refreshOpenFootballRounds(){
   })().finally(()=>{openFootballPending=null;});
   openFootballPending=work;return work;
 }
-function supplementalMatchday(event,row,now=Date.now()){
-  // Only for a uniquely matched ESPN fixture, never for a guessed competition.
-  if(!row||!Number.isFinite(row.start))return null;
-  const index=openFootballRounds.get(row.id);
-  if(!index||index.expires<now||index.season!==openFootballSeason(now))return null;
+// Matchday belongs to the home/away fixture, not the week it happens to be played.
+function calendarHomeAway(fixture){
+  const sides=fixture?.competitions?.[0]?.competitors;
+  if(!Array.isArray(sides)||sides.length!==2)return null;
+  const keys=side=>[...new Set([side?.team?.displayName,side?.team?.shortDisplayName,side?.team?.name].filter(v=>typeof v==="string"&&v.trim()).map(openFootballTeamKey).filter(Boolean))];
+  const home=sides.find(x=>x.homeAway==="home"),away=sides.find(x=>x.homeAway==="away");
+  return home&&away?{home:keys(home),away:keys(away)}:null;
+}
+function supplementalMatchday(event,row,now=Date.now(),timing=null){
+  const explicit=heroCompetitionId(event.competition);
+  const league=row?.id||explicit;
+  if(!league||(explicit&&explicit!==league))return null;
+  const index=openFootballRounds.get(league);
+  const start=row?.start??timing?.start;
+  if(!index||index.expires<now||index.season!==openFootballSeason(now)||!Number.isFinite(start)||openFootballSeason(start)!==index.season)return null;
   const sides=getMatchSides(cleanPosterText(event.name));
-  if(sides.length!==2)return null;
-  const key=calendarPair(...sides.map(openFootballTeamKey));if(!key)return null;
-  const p=romeParts(row.start),day=Date.UTC(p.year,p.month-1,p.day);
-  // Some future OpenFootball dates are weekend placeholders. Require both teams,
-  // same competition and a unique fixture within three days of ESPN kickoff.
-  const matches=(index.pairs.get(key)||[]).filter(x=>Math.abs(x.day-day)<=3*86400000);
-  if(matches.length!==1)return null;
-  const round=matches[0].round;
-  if(row.detail?.round&&row.detail.round!==round)return null;
-  return {round,half:round<=index.total/2?"Girone di andata":"Girone di ritorno"};
+  if(sides.length!==2||sides.some(x=>unwanted(x)||isReserveTeamSide(x)))return null;
+  const [home,away]=sides.map(openFootballTeamKey),key=calendarPair(home,away);
+  if(!key)return null;
+  const fixtures=index.pairs.get(key)||[];
+  const p=romeParts(start),day=Date.UTC(p.year,p.month-1,p.day);
+  const nearby=fixtures.filter(x=>Math.abs(x.day-day)<=3*86400000);
+  let match=null;
+  if(nearby.length===1){
+    match=nearby[0];
+    // A conflicting confirmed home/away identity must not produce the wrong round.
+    if(row?.order&&(!row.order.home.includes(match.home)||!row.order.away.includes(match.away)))return null;
+    if(!row&&(match.home!==home||match.away!==away))return null;
+  }else if(nearby.length===0){
+    // For rescheduled games, require ESPN home/away or agreement of two independent
+    // provider titles, an explicit competition and a precise, consistent kickoff.
+    let directed=[];
+    if(row?.order){
+      directed=fixtures.filter(x=>row.order.home.includes(x.home)&&row.order.away.includes(x.away));
+    }else if(explicit===league&&timing?.precise){
+      const evidence=event.fixtureEvidence||[];
+      const same=evidence.filter(e=>e.home===home&&e.away===away&&(!e.league||e.league===league));
+      if(new Set(same.map(e=>e.source)).size>=2&&same.length===evidence.length)directed=fixtures.filter(x=>x.home===home&&x.away===away);
+    }
+    if(directed.length===1)match=directed[0];
+  }
+  if(!match||row?.detail?.round&&row.detail.round!==match.round)return null;
+  return {round:match.round,half:match.round<=index.total/2?"Girone di andata":"Girone di ritorno"};
 }
 
 function refreshHeroCalendar(){
@@ -2453,7 +2485,7 @@ function refreshHeroCalendar(){
           if(seen.has(fixtureKey))continue;seen.add(fixtureKey);
           for(const key of calendarEventKeys(fixture)){
             if(!records.has(key))records.set(key,[]);
-            records.get(key).push({id,start,detail:fixtureDetailFields(fixture)});
+            records.get(key).push({id,start,detail:fixtureDetailFields(fixture),order:openFootballLeagues[id]?calendarHomeAway(fixture):null});
           }
           fixtures++;
           }
@@ -2547,12 +2579,10 @@ function footballDetailDescription(event,now=Date.now()){
       lines.push(date.charAt(0).toUpperCase()+date.slice(1)+(precise?" · Calcio d'inizio: "+new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(start):" · Orario da confermare"));
     }
     const d=row?.detail;
-    if(d){
-      const extra=supplementalMatchday(event,row,now);
-      const round=d.round||extra?.round;
-      const stage=[d.phase,round?round+"ª giornata":"",extra?.half||"",d.leg===1?"Andata":d.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
-      if(stage)lines.push(stage);
-    }
+    const extra=supplementalMatchday(event,row,now,consistent?t:null);
+    const round=d?.round||extra?.round;
+    const stage=[d?.phase,round?round+"ª giornata":"",extra?.half||"",d?.leg===1?"Andata":d?.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
+    if(stage)lines.push(stage);
     // Show fixture facts only; cached status cannot guarantee real-time accuracy.
     return lines.length?lines.join(" | "):fallback;
   }catch{return fallback;}
