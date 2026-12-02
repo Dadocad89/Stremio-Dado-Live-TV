@@ -2316,7 +2316,107 @@ function calendarEventKeys(fixture){
   });
   return [...new Set(names[0].flatMap(a=>names[1].map(b=>calendarPair(a,b))).filter(Boolean))];
 }
+// OpenFootball supplies matchday only; ESPN remains authoritative for fixtures,
+// kickoff and cup stages. Separate bounded daily cache, never awaited by clients.
+const openFootballLeagues=Object.freeze({135:["it.1",38],39:["en.1",38],140:["es.1",38],78:["de.1",34],61:["fr.1",34],88:["nl.1",34],94:["pt.1",34]});
+const openFootballRounds=new Map();
+let openFootballPending=null,openFootballNext=0;
+function openFootballSeason(now){
+  const p=romeParts(now),y=p.month>=7?p.year:p.year-1;
+  return y+"-"+String(y+1).slice(-2);
+}
+function openFootballTeamKey(value){
+  const k=calendarTeamKey(value);
+  const aliases={
+    "afc bournemouth":"bournemouth","brighton hove albion":"brighton","brighton and hove albion":"brighton",
+    "newcastle united":"newcastle","tottenham hotspur":"tottenham","sunderland afc":"sunderland","hull city afc":"hull city",
+    "bologna 1909":"bologna","como 1907":"como","genoa cfc":"genoa","parma 1913":"parma",
+    "acf fiorentina":"fiorentina","sassuolo us":"sassuolo","us sassuolo":"sassuolo","us lecce":"lecce",
+    "atalanta bc":"atalanta","internazionale milano":"inter","internazionale":"inter",
+    "ca osasuna":"osasuna","atletico madrid":"atletico madrid","rc celta vigo":"celta vigo","celta":"celta vigo",
+    "rc deportivo la coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna",
+    "rcd espanyol barcelona":"espanyol","espanyol barcelona":"espanyol","rayo vallecano madrid":"rayo vallecano",
+    "real betis balompie":"real betis","real racing santander":"racing santander","racing santander":"racing santander",
+    "real sociedad":"real sociedad","levante ud":"levante","athletic bilbao":"athletic",
+    "1 koln":"koln","cologne":"koln","1 union berlin":"union berlin","1 fsv mainz 05":"mainz","mainz 05":"mainz",
+    "bayer leverkusen":"bayer leverkusen","schalke":"schalke","hamburger sv":"hamburg","hamburg sv":"hamburg",
+    "sc freiburg":"freiburg","sc paderborn 07":"paderborn","paderborn 07":"paderborn",
+    "sv 07 elversberg":"elversberg","sv elversberg":"elversberg","sv werder bremen":"werder bremen",
+    "tsg 1899 hoffenheim":"hoffenheim","tsg hoffenheim":"hoffenheim","vfb stuttgart":"stuttgart",
+    "aj auxerre":"auxerre","angers sco":"angers","es troyes":"troyes","lille osc":"lille","ogc nice":"nice",
+    "paris saint germain":"psg","paris sg":"psg","rc strasbourg alsace":"strasbourg","rc strasbourg":"strasbourg",
+    "racing lens":"lens","rc lens":"lens","stade brestois 29":"brest","stade brestois":"brest",
+    "stade rennais 1901":"rennes","stade rennais":"rennes",
+    "afc ajax":"ajax","twente 65":"twente","sbv excelsior":"excelsior","sc cambuur leeuwarden":"cambuur",
+    "sc cambuur":"cambuur","sc heerenveen":"heerenveen","telstar 1963":"telstar","willem ii tilburg":"willem ii",
+    "academico viseu":"academico viseu","cd nacional":"nacional","cd santa clara":"santa clara",
+    "estrela amadora":"estrela amadora","cs maritimo":"maritimo","gd estoril praia":"estoril","estoril praia":"estoril",
+    "sport lisboa e benfica":"benfica","sporting braga":"braga","sporting clube braga":"braga","sporting clube portugal":"sporting cp",
+    "sporting lisbon":"sporting cp","vitoria guimaraes":"vitoria guimaraes","vitoria sc":"vitoria guimaraes"
+  };
+  return aliases[k]||k;
+}
+function openFootballIndex(data,total){
+  if(!Array.isArray(data?.matches)||data.matches.length!==total*(total/2+1)/2)throw Error("Unexpected schedule size");
+  const rounds=new Map(),pairs=new Map(),teams=new Set(),names=new Map();
+  for(const m of data.matches){
+    const round=Number(/^Matchday (\d{1,2})$/i.exec(String(m.round||""))?.[1]);
+    const a=openFootballTeamKey(m.team1),b=openFootballTeamKey(m.team2);
+    const date=String(m.date||"");
+    const day=Date.parse(date+"T00:00:00Z");
+    if(!Number.isInteger(round)||round<1||round>total||!a||!b||a===b||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(day))throw Error("Invalid fixture");
+    for(const [key,name] of [[a,m.team1],[b,m.team2]]){
+      if(names.has(key)&&names.get(key)!==name)throw Error("Team alias collision");
+      names.set(key,name);teams.add(key);
+    }
+    const key=calendarPair(a,b);
+    if(!pairs.has(key))pairs.set(key,[]);
+    pairs.get(key).push({round,day});
+    rounds.set(round,(rounds.get(round)||0)+1);
+  }
+  if(teams.size!==total/2+1||rounds.size!==total||[...rounds.values()].some(n=>n!==teams.size/2)||[...pairs.values()].some(v=>v.length!==2||(v[0].round<=total/2)===(v[1].round<=total/2)))throw Error("Incomplete or unexpected competition format");
+  return pairs;
+}
+function refreshOpenFootballRounds(){
+  if(openFootballPending)return openFootballPending;
+  const now=Date.now();
+  if(now<openFootballNext)return Promise.resolve();
+  openFootballNext=now+60*60000;
+  const season=openFootballSeason(now),jobs=Object.entries(openFootballLeagues);
+  const work=(async()=>{
+    let succeeded=0;
+    for(let i=0;i<jobs.length;i+=3)await Promise.allSettled(jobs.slice(i,i+3).map(async([id,[file,total]])=>{
+      try{
+        const data=await getJsonRaw("https://raw.githubusercontent.com/openfootball/football.json/master/"+season+"/"+file+".json",6500);
+        const pairs=openFootballIndex(data,total);
+        openFootballRounds.set(Number(id),{season,total,pairs,expires:Date.now()+3*86400000});succeeded++;
+      }catch{}
+    }));
+    openFootballNext=Date.now()+(succeeded===jobs.length?24*60:60)*60000;
+    console.log("OPENFOOTBALL_ROUNDS",JSON.stringify({season,succeeded,total:jobs.length}));
+  })().finally(()=>{openFootballPending=null;});
+  openFootballPending=work;return work;
+}
+function supplementalMatchday(event,row,now=Date.now()){
+  // Only for a uniquely matched ESPN fixture, never for a guessed competition.
+  if(!row||!Number.isFinite(row.start))return null;
+  const index=openFootballRounds.get(row.id);
+  if(!index||index.expires<now||index.season!==openFootballSeason(now))return null;
+  const sides=getMatchSides(cleanPosterText(event.name));
+  if(sides.length!==2)return null;
+  const key=calendarPair(...sides.map(openFootballTeamKey));if(!key)return null;
+  const p=romeParts(row.start),day=Date.UTC(p.year,p.month-1,p.day);
+  // Some future OpenFootball dates are weekend placeholders. Require both teams,
+  // same competition and a unique fixture within three days of ESPN kickoff.
+  const matches=(index.pairs.get(key)||[]).filter(x=>Math.abs(x.day-day)<=3*86400000);
+  if(matches.length!==1)return null;
+  const round=matches[0].round;
+  if(row.detail?.round&&row.detail.round!==round)return null;
+  return {round,half:round<=index.total/2?"Girone di andata":"Girone di ritorno"};
+}
+
 function refreshHeroCalendar(){
+  void refreshOpenFootballRounds().catch(()=>{});
   if(heroCalendarPending)return heroCalendarPending;
   if(Date.now()<heroCalendarNext)return Promise.resolve();
   const now=Date.now(),day=86400000;
@@ -2448,7 +2548,9 @@ function footballDetailDescription(event,now=Date.now()){
     }
     const d=row?.detail;
     if(d){
-      const stage=[d.phase,d.round?d.round+"ª giornata":"",d.leg===1?"Andata":d.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
+      const extra=supplementalMatchday(event,row,now);
+      const round=d.round||extra?.round;
+      const stage=[d.phase,round?round+"ª giornata":"",extra?.half||"",d.leg===1?"Andata":d.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
       if(stage)lines.push(stage);
     }
     // Show fixture facts only; cached status cannot guarantee real-time accuracy.
