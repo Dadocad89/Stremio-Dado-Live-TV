@@ -2007,7 +2007,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(((req.method==="GET"||req.method==="HEAD")&&path==="/artwork/league-hero-mobile-v1/140.jpg")||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2391,7 +2391,17 @@ function calendarHeroForEvent(event){
 }
 
 const heroResolutionLog=new Map();
-function leagueHeroForEvent(event,catalogOnly=false){
+// Owner-only LaLiga mobile pilot. Unidentified clients retain the TV artwork,
+// except generic OkHttp/Ktor native requests in the owner's test profile.
+function mobileHeroPilot(req){
+  if(req?.accessUid!=="owner")return false;
+  const ua=String(req.headers["user-agent"]||"");
+  const platform=String(req.headers["sec-ch-ua-platform"]||"");
+  if(/webos|web0s|netcast|android[ -]?tv|google[ -]?tv|smart[ -]?tv|tizen|aft[bmst]|hbbtv/i.test(ua+" "+platform))return false;
+  return req.headers["sec-ch-ua-mobile"]==="?1"||/iphone|ipad|ipod|android.*mobile|nuvio[ -]?mobile/i.test(ua)||/^(okhttp\/|ktor(?:[ /]|$))/i.test(ua);
+}
+const mobileLaLigaFile=require("path").join(__dirname,"assets","league-heroes-mobile","140.jpg");
+function leagueHeroForEvent(event,catalogOnly=false,req=null){
   if((event.sport||"football")!=="football")return undefined;
   const explicit=heroCompetitionId(event.competition);
   const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
@@ -2406,6 +2416,7 @@ function leagueHeroForEvent(event,catalogOnly=false){
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
   if(catalogOnly&&!curatedHeroIds.has(id))return undefined;
+  if(id===140&&mobileHeroPilot(req)&&mobileLaLigaReady)return ARTWORK_ORIGIN+"/artwork/league-hero-mobile-v1/140.jpg";
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
@@ -2500,6 +2511,13 @@ try{
   }
 }catch(error){if(error.code!=="ENOENT")console.warn("HERO_FAST_DISCOVERY",error.code||"error");}
 console.log("HERO_FAST_READY",JSON.stringify({optimized:fastHeroIds.size,originals:curatedHeroIds.size}));
+const mobileLaLigaReady=require("fs").existsSync(mobileLaLigaFile);
+app.get("/artwork/league-hero-mobile-v1/140.jpg",(req,res)=>{
+ if(!mobileLaLigaReady)return res.redirect(302,"/artwork/league-hero-v5/140.jpg");
+ return res.sendFile(mobileLaLigaFile,{maxAge:7*86400000},err=>{
+   if(err&&!res.headersSent){res.set("Cache-Control","no-store");return res.redirect(302,"/artwork/league-hero-v5/140.jpg");}
+ });
+});
 app.get("/artwork/league-hero-v5/:id.jpg",(req,res)=>{
   if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
   const id=Number(req.params.id);
@@ -2886,7 +2904,7 @@ app.get(
       // or additional network lookups on the catalog path.
       const metas=events.map(event=>{
         const meta=eventToMeta(event);
-        const background=meta.landscapePoster ? leagueHeroForEvent(event,true) : undefined;
+        const background=meta.landscapePoster ? leagueHeroForEvent(event,true,req) : undefined;
         return {...meta, ...(background ? {background} : {})};
       });
       res.json({metas});
@@ -3003,7 +3021,7 @@ app.get(
         meta: {
           ...eventToMeta(event),
           // Resolve the full competition HERO in details, including non-curated fallbacks.
-          background: leagueHeroForEvent(event)
+          background: leagueHeroForEvent(event,false,req)
         }
       });
 
