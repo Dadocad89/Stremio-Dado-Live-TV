@@ -2450,8 +2450,7 @@ function footballDetailDescription(event,now=Date.now()){
       const stage=[d.phase,d.round?d.round+"ª giornata":"",d.leg===1?"Andata":d.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
       if(stage)lines.push(stage);
     }
-    // A cached ESPN live state is not a real-time confirmation. Do not infer live from kickoff.
-    if(Number.isFinite(start)&&precise&&start>now)lines.push("In programma");
+    // Show fixture facts only; cached status cannot guarantee real-time accuracy.
     return lines.length?lines.join(" | "):fallback;
   }catch{return fallback;}
 }
