@@ -1,6 +1,6 @@
 "use strict";
 const sharp=require("sharp"),fs=require("fs/promises"),path=require("path"),https=require("https");
-const out=path.join(__dirname,"..","assets","league-heroes-v2");
+const out=path.join(__dirname,"..","assets","heroes-original");
 const leagues={
   1:["FIFA WORLD CUP","#274e78","#6ed1ff"],
   2:["CHAMPIONS LEAGUE","#17296b","#638dff"],
@@ -90,7 +90,7 @@ async function cleanLogo(bytes){
 // Build-time full-resolution JPEG copies. Keep originals and use a copy only when
 // the savings are substantial; never resize, crop or change chroma sampling.
 async function buildFastHeroes(ids){
- const fastOut=path.join(__dirname,"..","assets","league-heroes-fast-v1");
+ const fastOut=path.join(__dirname,"..","assets","heroes-tv");
  await fs.rm(fastOut,{recursive:true,force:true});
  await fs.mkdir(fastOut,{recursive:true});
  let before=0,after=0,optimized=0;
@@ -115,7 +115,7 @@ async function buildFastHeroes(ids){
 }
 // Mobile pilot: build just LaLiga, once at install time, from the approved original.
 async function buildMobileLaLiga(){
- const dir=path.join(__dirname,"..","assets","league-heroes-mobile");
+ const dir=path.join(__dirname,"..","assets","heroes-mobile");
  const source=await fs.readFile(path.join(out,"140.jpg"));
  const meta=await sharp(source).metadata();
  const height=meta.height, width=Math.round(height*4/5);
