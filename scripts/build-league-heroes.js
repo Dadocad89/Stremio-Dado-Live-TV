@@ -113,6 +113,20 @@ async function buildFastHeroes(ids){
  }
  console.log("HERO_FAST_BUILD",JSON.stringify({optimized,total:ids.length,before,after,savedPercent:Math.round((1-after/before)*100)}));
 }
+// Mobile pilot: build just LaLiga, once at install time, from the approved original.
+async function buildMobileLaLiga(){
+ const dir=path.join(__dirname,"..","assets","league-heroes-mobile");
+ const source=await fs.readFile(path.join(out,"140.jpg"));
+ const meta=await sharp(source).metadata();
+ const height=meta.height, width=Math.round(height*4/5);
+ const left=Math.max(0,Math.min(meta.width-width,Math.round(meta.width*.69-width/2)));
+ if(width>meta.width||!height)throw Error("invalid mobile crop");
+ await fs.mkdir(dir,{recursive:true});
+ const result=await sharp(source).extract({left,top:0,width,height})
+   .jpeg({quality:90,chromaSubsampling:"4:4:4",mozjpeg:true}).toBuffer();
+ await fs.writeFile(path.join(dir,"140.jpg"),result);
+ console.log("HERO_MOBILE_BUILD",JSON.stringify({id:140,left,width,height,bytes:result.length}));
+}
 async function main(){
  await fs.mkdir(out,{recursive:true});
  let photo=null;
@@ -121,6 +135,7 @@ async function main(){
    const expected=[1, 2, 3, 4, 5, 6, 10, 11, 13, 15, 39, 45, 48, 61, 66, 78, 81, 88, 94, 135, 136, 137, 140, 143, 531, 547, 848, 960];
    await Promise.all(expected.map(id=>fs.access(path.join(out,id+".jpg"))));
    await buildFastHeroes(expected);
+   try{await buildMobileLaLiga();}catch(e){console.warn("HERO_MOBILE_BUILD_FALLBACK",e.message);}
    console.log("STATIC_HERO_COLLECTION_PRESENT", "Using supplied assets; missing legacy HERO uses runtime fallback");return;
  }
  for(const id of Object.keys(leagues)){
