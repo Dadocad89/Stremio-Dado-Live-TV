@@ -801,8 +801,12 @@ function pickArtwork(meta, source) {
   const landscapePoster = valid(meta.landscapePoster) ? meta.landscapePoster.trim()
     : valid(meta.poster) && (shape || (source === "sv" ? "poster" : "landscape")) === "landscape" ? meta.poster.trim()
     : !valid(meta.poster) && valid(meta.background) ? meta.background.trim() : null;
-  const landscapeRank = valid(meta.landscapePoster) ? priority
-    : landscapePoster && valid(meta.poster) ? 10 + priority : landscapePoster ? 20 + priority : Infinity;
+  // Landscape provider order is independent of the portrait provider order.
+  // Within a provider, prefer explicit landscape art over poster/background fallbacks.
+  const landscapePriority = { es: 0, sv: 1, hf: 2 }[source] ?? 3;
+  const landscapeRank = landscapePoster
+    ? landscapePriority * 3 + (valid(meta.landscapePoster) ? 0 : valid(meta.poster) ? 1 : 2)
+    : Infinity;
   const landscape = { landscapePoster, landscapeRank };
   if (valid(meta.poster)) return {
     ...landscape,
