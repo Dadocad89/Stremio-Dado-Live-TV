@@ -697,7 +697,7 @@ function easySportsHeroCatalogs(manifest,base,selected=[]){
 }
 function heroTeamKey(value){
   let t=normalize(cleanPosterText(value)).replace(/\b(?:club|football|futbol|calcio|de|da|do|04)\b/g," ").replace(/\s+/g," ").trim();
-  const names={"deportivo a coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna","olympique lyonnais":"lyon","olympique lyon":"lyon","olympique marseille":"marseille","bayern munchen":"bayern","bayern munich":"bayern","man utd":"manchester united","man united":"manchester united","inter milan":"inter","internazionale":"inter","tottenham hotspur":"tottenham","brighton hove albion":"brighton","newcastle united":"newcastle"};
+  const names={"deportivo a coruna":"deportivo coruna","deportivo la coruna":"deportivo coruna","olympique lyonnais":"lyon","olympique lyon":"lyon","olympique marseille":"marseille","bayern munchen":"bayern","bayern munich":"bayern","man utd":"manchester united","man united":"manchester united","inter milan":"inter","internazionale":"inter","tottenham hotspur":"tottenham","brighton hove albion":"brighton","newcastle united":"newcastle","sporting":"sporting cp","sporting lisbon":"sporting cp","sporting lisboa":"sporting cp","sporting portugal":"sporting cp","sporting clube portugal":"sporting cp","cs maritimo":"maritimo","maritimo m":"maritimo","maritimo madeira":"maritimo","cs maritimo madeira":"maritimo","clube sport maritimo":"maritimo"};
   return names[t]||t;
 }
 function heroFixtureKey(name){
