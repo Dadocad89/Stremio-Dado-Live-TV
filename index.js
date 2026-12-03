@@ -667,7 +667,7 @@ async function discoverEasySportsCatalogs() {
     rememberBounded(esCaches,base,easySportsCatalogCache,32);return previous;
   }
 }
-function getEasySportsCatalogs(){const base=easySportsBase();if(!base)return Promise.resolve([]);if(esPending.has(base))return esPending.get(base);const work=discoverEasySportsCatalogs().then(catalogs=>{void refreshEasySportsHeroIndex(base).catch(()=>{});return catalogs;}).finally(()=>esPending.delete(base));esPending.set(base,work);return work;}
+function getEasySportsCatalogs(){const base=easySportsBase();if(!base)return Promise.resolve([]);if(esPending.has(base))return esPending.get(base);const work=discoverEasySportsCatalogs().finally(()=>esPending.delete(base));esPending.set(base,work);return work;}
 
 // Additional EasySports catalogs are metadata-only, never merged into cards or streams.
 const esHeroIndexes=new Map(),esHeroPending=new Map();
@@ -723,12 +723,12 @@ function refreshEasySportsHeroIndex(base){
   const catalogs=esCaches.get(base)?.heroCatalogs||[];
   if(!catalogs.length)return Promise.resolve(null);
   const work=(async()=>{
-    const records=new Map();let succeeded=0,matched=0;
+    const records=new Map(),failed=[];let succeeded=0,matched=0;
     for(let i=0;i<catalogs.length;i+=3){
       const batch=catalogs.slice(i,i+3);
       const results=await Promise.allSettled(batch.map(providerCatalog));
       results.forEach((result,j)=>{
-        if(result.status!=="fulfilled")return;
+        if(result.status!=="fulfilled"){failed.push(easySportsCatalogTag(batch[j]));return;}
         succeeded++;
         const catalog=batch[j];
         for(const meta of result.value.metas||[]){
@@ -748,7 +748,7 @@ function refreshEasySportsHeroIndex(base){
     if(!succeeded)return cached||null;
     const result={records,expires:Date.now()+5*60*1000};
     rememberBounded(esHeroIndexes,base,result,12);
-    console.log("ES_HERO_INDEX",JSON.stringify({catalogs:catalogs.length,succeeded,fixtures:records.size,matched}));
+    console.log("ES_HERO_INDEX",JSON.stringify({catalogs:catalogs.length,succeeded,fixtures:records.size,matched,failed}));
     return result;
   })().finally(()=>esHeroPending.delete(base));
   esHeroPending.set(base,work);return work;
@@ -991,6 +991,10 @@ function easySportsFailureKind(error){
   return "OTHER";
 }
 function easySportsCatalogTag(item){
+  // Known public manifest labels identify auxiliary catalog errors without URLs.
+  const label=String(item.label||"");
+  const known=["Live Now","All Sports","Soccer","Motor Sports","Other Sports","selected football"];
+  if(known.includes(label))return label;
   // Never log the full URL, proxy settings, query strings or credentials.
   try{
     const suffix=new URL(item.url).pathname.split("/catalog/").pop();
@@ -1137,6 +1141,11 @@ async function getProviderEvents(sport = "football") {
   const existing=(sport==="football"?PROVIDER_CATALOGS:PROVIDER_CATALOGS.filter(item=>item.source==="hf"&&/sports_(?:live|today)\.json$/.test(item.url))).filter(item=>sourceEnabled(item.source));
   const discover=sport==="football"?(sourceEnabled("es")?getEasySportsCatalogs:async()=>[]):()=>discoverSportCatalogs(sport);
   const {catalogs,results}=await collectCatalogResponses(existing,discover,providerCatalog);
+  // Auxiliary artwork discovery must not compete with the initial main catalog fetch.
+  if(sport==="football"&&sourceEnabled("es")){
+    const base=easySportsBase();
+    if(base)setImmediate(()=>{void refreshEasySportsHeroIndex(base).catch(()=>{});});
+  }
   catalogPerformance.refreshes++;
   catalogPerformance.lastRefreshMs=Date.now()-started;
 
