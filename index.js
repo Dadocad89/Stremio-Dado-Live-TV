@@ -1179,6 +1179,13 @@ async function getProviderEvents(sport = "football") {
 
 
   catalogPerformance.lastCounts=counts;
+  // Degraded responses are usable, but should be retried before the normal TTL.
+  // An expired endpoint cache means the result came from its bounded stale fallback.
+  if(sport==="football"){
+    const degraded=results.some((result,i)=>result.status!=="fulfilled"||!(providerCatalogCache.get(catalogs[i].url)?.expires>Date.now()))
+      || (sourceEnabled("es")&&!!easySportsBase()&&!catalogs.some(c=>c.source==="es"));
+    Object.defineProperty(events,"degraded",{value:degraded});
+  }
   return events;
 }
 
@@ -1416,9 +1423,9 @@ async function getCatalogEvents(sport = 'football') {
   }
 
 
-  return Array.from(
-    map.values()
-  );
+  const events=Array.from(map.values());
+  if(all.degraded)Object.defineProperty(events,"degraded",{value:true});
+  return events;
 }
 
 
@@ -1471,14 +1478,27 @@ const activeCatalogTimer=setInterval(()=>{
   }
 },30*1000);
 activeCatalogTimer.unref();
+// Share the startup football cache only with a strictly equivalent provider
+// configuration. Distinct proxy credentials or selected sources stay isolated.
+function legacyFootballProfileMatches(profile){
+  return !!profile&&!!legacyEasySportsBase()&&profile.base===legacyEasySportsBase()
+    &&Array.isArray(profile.sources)&&profile.sources.length===3
+    &&["sv","es","hf"].every(source=>profile.sources.includes(source));
+}
+function catalogFreshMs(events){return events.degraded?RETRY_MS:CACHE_MS;}
 async function getSportCatalog(sport) {
-  if(sport==="football"&&!scope.getStore())return getCachedCatalog();
+  const profile=scope.getStore();
+  if(sport==="football"&&!profile)return getCachedCatalog();
+  if(sport==="football"&&legacyFootballProfileMatches(profile))return scope.run(undefined,()=>getCachedCatalog());
   const cacheKey=profileKey()+":"+sport;
   const now=Date.now(), cached=sportCaches.get(cacheKey);
   if(cached&&cached.expires>now)return currentCatalog(cached.events);
   if(!sportRefreshes.has(cacheKey)){
     const work=getCatalogEvents(sport).then(events=>{
-      rememberBounded(sportCaches,cacheKey,{events,expires:Date.now()+CACHE_MS,staleUntil:Date.now()+STALE_MS},36);return events;
+      rememberBounded(sportCaches,cacheKey,{events,expires:Date.now()+catalogFreshMs(events),staleUntil:Date.now()+STALE_MS},36);return events;
+    }).catch(error=>{
+      if(cached&&cached.staleUntil>Date.now())cached.expires=Math.min(Date.now()+RETRY_MS,cached.staleUntil);
+      throw error;
     }).finally(()=>sportRefreshes.delete(cacheKey));
     sportRefreshes.set(cacheKey,work);
   }
@@ -1504,11 +1524,12 @@ async function getCachedCatalog() {
       .then(events => {
         const updated = Date.now();
         catalogCache = {
-          expires: updated + CACHE_MS,
+          expires: updated + catalogFreshMs(events),
           staleUntil: updated + STALE_MS,
           initialized: true,
           events
         };
+        console.log("[dado-perf] football cache refresh events="+events.length+" degraded="+!!events.degraded);
         return events;
       })
       .catch(error => {
