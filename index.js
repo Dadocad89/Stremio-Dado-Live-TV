@@ -2652,7 +2652,18 @@ function detailCalendarMatch(event){
   }
   return matches.size===1?[...matches.values()][0]:null;
 }
-function footballDetailDescription(event,now=Date.now()){
+// The 2026/27 Coppa Italia senior competition is single-leg except its
+// semifinals (Lega Serie A regulations, arts. 21.3.2-21.3.8).
+// Do not infer the format of an unknown competition or phase.
+function footballMatchFormat(row){
+  const detail=row?.detail;
+  if(!detail)return "";
+  if(row.id===137&&Number.isFinite(row.start)&&openFootballSeason(row.start)==="2026-27"){
+    if(["Turno preliminare","Primo turno","Secondo turno","Trentaduesimi di finale","Sedicesimi di finale","Ottavi di finale","Quarti di finale","Finale"].includes(detail.phase))return "Gara unica";
+  }
+  return detail.leg===1?"Andata":detail.leg===2?"Ritorno":"";
+}
+function footballDetailDescription(event,now=Date.now(),mobile=false){
   const fallback=event.description||"⚽ "+event.name;
   if((event.sport||"football")!=="football")return fallback;
   try{
@@ -2666,15 +2677,16 @@ function footballDetailDescription(event,now=Date.now()){
     const lines=[];
     if(Number.isFinite(start)){
       const date=new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(start);
-      lines.push(date.charAt(0).toUpperCase()+date.slice(1)+(precise?" · Calcio d'inizio: "+new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(start):" · Orario da confermare"));
+      lines.push(date.charAt(0).toUpperCase()+date.slice(1));
+      lines.push(precise?"Calcio d'inizio: "+new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(start):"Orario da confermare");
     }
     const d=row?.detail;
     const extra=supplementalMatchday(event,row,now,consistent?t:null);
     const round=d?.round||extra?.round;
-    const stage=[d?.phase,round?round+"ª giornata":"",extra?.half||"",d?.leg===1?"Andata":d?.leg===2?"Ritorno":""].filter(Boolean).join(" · ");
+    const stage=[d?.phase,round?round+"ª giornata":"",extra?.half||"",footballMatchFormat(row)].filter(Boolean).join(" · ");
     if(stage)lines.push(stage);
     // Show fixture facts only; cached status cannot guarantee real-time accuracy.
-    return lines.length?lines.join(" | "):fallback;
+    return lines.length?lines.join(mobile?"\n":" · "):fallback;
   }catch{return fallback;}
 }
 
@@ -3332,7 +3344,7 @@ app.get(
 
         meta: {
           ...eventToMeta(event),
-          ...(event.sport==="football"?{description:footballDetailDescription(event)}:{}),
+          ...(event.sport==="football"?{description:footballDetailDescription(event,Date.now(),mobileHeroPilot(req))}:{}),
           // Resolve the full competition HERO in details, including non-curated fallbacks.
           background: leagueHeroForEvent(event,false,req)
         }
