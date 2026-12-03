@@ -463,7 +463,14 @@ async function getJsonRaw(url, timeoutMs = 12000, parentSignal = null) {
     });
 
     if (!response.ok) {
-      throw new Error(`Upstream HTTP ${response.status}`);
+      const error=new Error(`Upstream HTTP ${response.status}`);
+      error.upstreamStatus=response.status;
+      const retry=response.headers.get("retry-after");
+      if(retry){
+        const seconds=/^\d+$/.test(retry.trim())?Number(retry)*1000:Date.parse(retry)-Date.now();
+        if(Number.isFinite(seconds)&&seconds>0)error.retryAfterMs=seconds;
+      }
+      throw error;
     }
 
     return await response.json();
@@ -971,22 +978,71 @@ function timeVisible(t,now=Date.now()) {
 const providerCatalogCache=new Map();
 const providerCatalogInFlight=new Map();
 const catalogPerformance={refreshes:0,lastRefreshMs:null,lastCounts:{},sources:{},artwork:{hits:0,misses:0,shared:0,completed:0,failed:0,lastMs:null}};
+// EasySports-only recovery: one retry for quick transient failures within the
+// existing request budget; no repeat of timed-out, rate-limited or invalid data.
+const easySportsCatalogFailures=new Map();
+function easySportsFailureKind(error){
+  const status=error?.upstreamStatus;
+  if(Number.isInteger(status)&&status>=400&&status<=599)return "HTTP_"+status;
+  if(error?.name==="AbortError"||error?.name==="TimeoutError")return "TIMEOUT";
+  if(error?.name==="SyntaxError")return "INVALID_JSON";
+  if(error?.message==="Invalid provider catalog")return "INVALID_CATALOG";
+  if(error?.name==="TypeError")return "NETWORK";
+  return "OTHER";
+}
+function easySportsCatalogTag(item){
+  // Never log the full URL, proxy settings, query strings or credentials.
+  try{
+    const suffix=new URL(item.url).pathname.split("/catalog/").pop();
+    const parts=suffix.split("/").slice(0,2);
+    return parts.length===2&&parts.every(x=>/^[a-zA-Z0-9_.-]{1,100}$/.test(x))?parts.join("/"):"catalog";
+  }catch{return "catalog";}
+}
+async function fetchEasySportsCatalog(item){
+  const deadline=Date.now()+6500;
+  try{return await getJsonRaw(item.url,6500);}
+  catch(error){
+    const kind=easySportsFailureKind(error);
+    const transient=["HTTP_500","HTTP_502","HTTP_503","HTTP_504","NETWORK"].includes(kind);
+    // Respect explicit Retry-After, and reserve enough time for a useful retry.
+    if(!transient||error.retryAfterMs||deadline-Date.now()<2000)throw error;
+    await new Promise(resolve=>setTimeout(resolve,150));
+    const remaining=deadline-Date.now();
+    if(remaining<=0)throw error;
+    console.log("ES_CATALOG_RETRY",JSON.stringify({catalog:easySportsCatalogTag(item),reason:kind}));
+    return getJsonRaw(item.url,remaining);
+  }
+}
 function providerCatalog(item) {
   const cached=providerCatalogCache.get(item.url), now=Date.now();
   if(cached && cached.expires>now)return Promise.resolve(cached.value);
   if(providerCatalogInFlight.has(item.url))return providerCatalogInFlight.get(item.url);
+  if(item.source==="es"){
+    const failure=easySportsCatalogFailures.get(item.url);
+    if(failure?.until>now){
+      if(cached&&cached.staleUntil>now)return Promise.resolve(cached.value);
+      return Promise.reject(new Error("EasySports catalog retry deferred"));
+    }
+  }
   const started=Date.now();
   const stats=catalogPerformance.sources[item.source] ||= {requests:0,failures:0,lastMs:null,staleHits:0};
   stats.requests++;
-  const work=Promise.resolve().then(()=>item.source==="hf"?getJson(item.url):getJsonRaw(item.url,6500))
+  const work=Promise.resolve().then(()=>item.source==="hf"?getJson(item.url):item.source==="es"?fetchEasySportsCatalog(item):getJsonRaw(item.url,6500))
     .then(value=>{
       if(!Array.isArray(value?.metas))throw new Error("Invalid provider catalog");
+      if(item.source==="es")easySportsCatalogFailures.delete(item.url);
       providerCatalogCache.delete(item.url);
       providerCatalogCache.set(item.url,{value,expires:Date.now()+60*1000,staleUntil:Date.now()+20*60*1000});
       while(providerCatalogCache.size>48)providerCatalogCache.delete(providerCatalogCache.keys().next().value);
       return value;
     }).catch(error=>{
       stats.failures++;
+      if(item.source==="es"){
+        const reason=easySportsFailureKind(error);
+        const delay=Math.max(reason==="HTTP_429"?60000:30000,error?.retryAfterMs||0);
+        rememberBounded(easySportsCatalogFailures,item.url,{until:Date.now()+delay},96);
+        console.warn("ES_CATALOG_ERROR",JSON.stringify({catalog:easySportsCatalogTag(item),reason,ms:Date.now()-started,retryAfterMs:delay,stale:!!(cached&&cached.staleUntil>Date.now())}));
+      }
       if(cached&&cached.staleUntil>Date.now()){
         stats.staleHits++;
         return cached.value;
