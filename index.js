@@ -2102,7 +2102,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/league-hero-mobile-v1/140.jpg"||/^\/artwork\/league-hero-mobile-v2\/\d{1,4}\.jpg$/.test(path)))||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/league-hero-mobile-v1/140.jpg"||path==="/artwork/league-hero-mobile-v3/137.jpg"||/^\/artwork\/league-hero-mobile-v2\/\d{1,4}\.jpg$/.test(path)))||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15|137)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2716,9 +2716,9 @@ function leagueHeroForEvent(event,catalogOnly=false,req=null){
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
   if(catalogOnly&&!curatedHeroIds.has(id))return undefined;
-  if(mobileHeroIds.has(id)&&mobileHeroPilot(req))return ARTWORK_ORIGIN+(id===140?"/artwork/league-hero-mobile-v1/140.jpg":"/artwork/league-hero-mobile-v2/"+id+".jpg");
-  // Only the two replaced HERO images receive a fresh public cache key.
-  if((id===2||id===15)&&curatedHeroIds.has(id))return ARTWORK_ORIGIN+"/artwork/league-hero-v6/"+id+".jpg";
+  if(mobileHeroIds.has(id)&&mobileHeroPilot(req))return ARTWORK_ORIGIN+(id===137?"/artwork/league-hero-mobile-v3/137.jpg":id===140?"/artwork/league-hero-mobile-v1/140.jpg":"/artwork/league-hero-mobile-v2/"+id+".jpg");
+  // Only replaced HERO images receive a fresh public cache key.
+  if((id===2||id===15||id===137)&&curatedHeroIds.has(id))return ARTWORK_ORIGIN+"/artwork/league-hero-v6/"+id+".jpg";
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
 }
 function leagueHeroSvg(id,logo){
@@ -2820,13 +2820,14 @@ for(const id of curatedHeroIds){
 console.log("HERO_MOBILE_READY",JSON.stringify({optimized:mobileHeroIds.size,originals:curatedHeroIds.size}));
 function serveMobileHero(req,res,id){
  if(!curatedHeroIds.has(id))return res.sendStatus(404);
- const fallback=()=>{res.set("Cache-Control","no-store");return res.redirect(302,"/artwork/league-hero-v"+((id===2||id===15)?6:fastHeroIds.has(id)?5:4)+"/"+id+".jpg");};
+ const fallback=()=>{res.set("Cache-Control","no-store");return res.redirect(302,"/artwork/league-hero-v"+((id===2||id===15||id===137)?6:fastHeroIds.has(id)?5:4)+"/"+id+".jpg");};
  if(!mobileHeroIds.has(id))return fallback();
  return res.sendFile(require("path").join(mobileHeroDir,id+".jpg"),{maxAge:7*86400000},err=>{
    if(err&&!res.headersSent)return fallback();
  });
 }
 app.get("/artwork/league-hero-mobile-v1/140.jpg",(req,res)=>serveMobileHero(req,res,140));
+app.get("/artwork/league-hero-mobile-v3/137.jpg",(req,res)=>serveMobileHero(req,res,137));
 app.get("/artwork/league-hero-mobile-v2/:id.jpg",(req,res)=>{
  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
  return serveMobileHero(req,res,Number(req.params.id));
@@ -2834,7 +2835,7 @@ app.get("/artwork/league-hero-mobile-v2/:id.jpg",(req,res)=>{
 app.get(["/artwork/league-hero-v5/:id.jpg","/artwork/league-hero-v6/:id.jpg"],(req,res)=>{
   if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
   const id=Number(req.params.id);
-  if(req.path.startsWith("/artwork/league-hero-v6/")&&id!==2&&id!==15)return res.sendStatus(404);
+  if(req.path.startsWith("/artwork/league-hero-v6/")&&id!==2&&id!==15&&id!==137)return res.sendStatus(404);
   if(!curatedHeroIds.has(id))return res.sendStatus(404);
   const original=require("path").join(__dirname,"assets","heroes-original",id+".jpg");
   const fallback=()=>res.sendFile(original,{maxAge:7*86400000},err=>{
