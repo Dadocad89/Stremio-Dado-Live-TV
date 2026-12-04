@@ -1384,19 +1384,34 @@ function getInterestingTeams(name = "") {
 }
 
 
-function eventKey(name = "") {
+function legacyEventKey(name = "") {
   const teams = getInterestingTeams(name);
-
   if (!teams.length) return "";
-
-  // Keep first-team vs reserve-team fixtures separate from their
-  // first-team equivalents (Inter-Ajax II != Inter-Ajax).
   const sides = getMatchSides(name);
   if (sides.length === 2 && sides.some(isReserveTeamSide)) {
     return "reserve:" + sides.map(normalize).sort().join("|");
   }
-
   return teams.map(t => normalize(t)).sort().join("|");
+}
+
+function eventKey(name = "") {
+  // Parse the opponents before canonicalizing; competition prefixes and
+  // country flags are not teams. Include both opponents, even if only one
+  // is in wantedTeams, so unrelated fixtures cannot share a one-team key.
+  const sides = getMatchSides(cleanPosterText(name));
+  if (sides.length === 2) {
+    if (sides.some(isReserveTeamSide)) {
+      return "reserve:" + sides.map(normalize).sort().join("|");
+    }
+    const keys = sides.map(side => {
+      const key = openFootballTeamKey(side);
+      return ({"juve":"juventus","manchester utd":"manchester united"})[key] || key;
+    });
+    if (keys.every(Boolean) && keys[0] !== keys[1]) return keys.sort().join("|");
+  }
+  // Keep the existing fallback for uncommon unstructured provider titles,
+  // but remove the competition heading first.
+  return legacyEventKey(cleanPosterText(name).split(":").pop());
 }
 
 
@@ -1449,6 +1464,7 @@ async function getCatalogEvents(sport = 'football') {
         heroCompetitionIds: event.heroCompetitionIds || [],
         timings: [],
         fixtureEvidence: [],
+        legacyKeys: [],
 
         description:
           event.description,
@@ -1470,6 +1486,8 @@ async function getCatalogEvents(sport = 'football') {
     item.heroCompetitionIds=mergeHeroCompetitionIds(item.heroCompetitionIds,event.heroCompetitionIds);
     item.timings.push(event.timing);
     if(sport==='football'){
+      const legacy=legacyEventKey(event.name);
+      if(legacy&&!item.legacyKeys.includes(legacy))item.legacyKeys.push(legacy);
       const sides=getMatchSides(cleanPosterText(event.name)).map(openFootballTeamKey);
       if(sides.length===2&&sides[0]&&sides[1]&&sides[0]!==sides[1])item.fixtureEvidence.push({source:event.source,league:heroCompetitionId(event.competition),home:sides[0],away:sides[1]});
     }
@@ -3366,13 +3384,12 @@ async function findEvent(id) {
   const events=await getSportCatalog(sport);
 
 
-  return (
-    events.find(
-      event =>
-        event.key === key
-    ) ||
-    null
-  );
+  const exact=events.find(event=>event.key===key);
+  if(exact)return exact;
+  // Old cached football cards may still carry the previous key. Resolve
+  // only an unambiguous match; never select a random fixture.
+  const legacy=events.filter(event=>event.sport==="football"&&event.legacyKeys?.includes(key));
+  return legacy.length===1?legacy[0]:null;
 }
 
 
