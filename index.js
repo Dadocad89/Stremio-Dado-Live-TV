@@ -2102,7 +2102,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/league-hero-mobile-v1/140.jpg"||path==="/artwork/league-hero-mobile-v3/137.jpg"||/^\/artwork\/league-hero-mobile-v2\/\d{1,4}\.jpg$/.test(path)))||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15|137)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/league-hero-mobile-v1/140.jpg"||path==="/artwork/league-hero-mobile-v3/137.jpg"||/^\/artwork\/league-hero-mobile-v4\/(?:61|135|136)\.jpg$/.test(path)||/^\/artwork\/league-hero-mobile-v2\/\d{1,4}\.jpg$/.test(path)))||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15|137)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2387,6 +2387,10 @@ function calendarTeamKey(value){
   const key=heroTeamKey(value);
   const aliases={
     "atalanta bc":"atalanta","atalanta bergamasca":"atalanta","hellas verona":"verona",
+    "pisa sc":"pisa","pisa sporting":"pisa","ac pisa 1909":"pisa","pisa 1909":"pisa","uc sampdoria":"sampdoria","u c sampdoria":"sampdoria",
+    "virtus entella":"entella","lr vicenza":"vicenza","l r vicenza":"vicenza","vicenza virtus":"vicenza","fc sudtirol":"sudtirol","ac reggiana":"reggiana",
+    "us catanzaro":"catanzaro","catanzaro 1929":"catanzaro","us avellino":"avellino","avellino 1912":"avellino","ss juve stabia":"juve stabia",
+    "ascoli picchio":"ascoli","ascoli 1898":"ascoli","us cremonese":"cremonese","modena fc":"modena","padova 1910":"padova","mantova 1911":"mantova",
     "us lecce":"lecce","lecce us":"lecce","cagliari calcio":"cagliari",
     "milan ac":"milan","associazione calcio milan":"milan",
     "juventus turin":"juventus","juventus fc":"juventus",
@@ -2472,6 +2476,62 @@ function openFootballIndex(data,total){
   if(teams.size!==total/2+1||rounds.size!==total||[...rounds.values()].some(n=>n!==teams.size/2)||[...pairs.values()].some(v=>v.length!==2||v[0].home!==v[1].away||v[0].away!==v[1].home||(v[0].round<=total/2)===(v[1].round<=total/2)))throw Error("Incomplete or unexpected competition format");
   return pairs;
 }
+// Serie B 2026/27 published regular-season fixture pairings (38 rounds).
+// Source: https://sport.sky.it/calcio/serie-b/2026/07/22/calendario-serie-b-2026-2027-giornate-partite
+// Nominal round dates are for identity checks only; kickoff is still supplied by ESPN/providers.
+// This snapshot is season-scoped and validated with the same checks as OpenFootball.
+const serieB2026Teams=["arezzo","ascoli","avellino","benevento","carrarese","catanzaro","cesena","cremonese","empoli","verona","juve stabia","mantova","modena","padova","palermo","pisa","sampdoria","sudtirol","vicenza","entella"];
+const serieB2026Rounds=[
+  ["2026-08-22","CA DM EL GQ IH JB SF OK PN RT"],
+  ["2026-08-29","AO BE CS DR HM LI NJ PF QK TG"],
+  ["2026-09-05","BD EI GL HN JA KP MC OQ RF TS"],
+  ["2026-09-12","CO DJ FE GH IA SK LQ NB PT RM"],
+  ["2026-09-19","AR BC ED HT JS KG LP MI ON QF"],
+  ["2026-10-10","AH CQ DG FL IO SP MJ NE RB TK"],
+  ["2026-10-17","BI DS EM GC JF KR LO NT PH QA"],
+  ["2026-10-24","AD CN FB HK IS JP MG OE RQ TL"],
+  ["2026-10-27","BQ DF EA GI KJ SM LH NR PO TC"],
+  ["2026-10-31","AB CP FN HD IK JE ML OS QT RG"],
+  ["2026-11-07","BO DC EQ GF KA SH LJ NI PR TM"],
+  ["2026-11-21","AN BS CL ET FO IP JG MK QD RH"],
+  ["2026-11-24","DI GB HC KF SE LA NQ OR PM TJ"],
+  ["2026-11-28","AP BT EK FC IJ SG MN OD QH RL"],
+  ["2026-12-05","CR GE HF JO KD LB MA NS PQ TI"],
+  ["2026-12-08","AG BK DN EP FT IR JC SL OH QM"],
+  ["2026-12-12","CI GO HE KN LD MF PB QS RJ TA"],
+  ["2026-12-19","BM DP EC FA IQ JH KL SR NG OT"],
+  ["2026-12-27","AS CK FI GP HB LN MO QJ RE TD"],
+  ["2027-01-09","AJ BF GM KQ ST LE NH OI PC RD"],
+  ["2027-01-16","BR CT DA EN FG HS IM JK OP QL"],
+  ["2027-01-23","AI GD KH SB LC ME NF PJ RO TQ"],
+  ["2027-01-30","BN CG DQ ES FK HP IL JM OA TR"],
+  ["2027-02-06","DH GJ KE SO LF MT NA PI QB RC"],
+  ["2027-02-13","AQ CB FJ HG ID SN MR OL PK TE"],
+  ["2027-02-20","BP DL EF GS HO JT KI NM QC RA"],
+  ["2027-02-27","AE FR IB KM SC LG OJ PD QN TH"],
+  ["2027-03-02","BA CF DK EO GT HQ JI MP NL RS"],
+  ["2027-03-06","AK CJ FH IE LR ND OM PS QG TB"],
+  ["2027-03-13","DT ER FP GN HL IC JQ KO SA MB"],
+  ["2027-03-20","AM BH CD EG SJ LK NO QI RP TF"],
+  ["2027-04-03","DB FS GR HA IN JL KT MQ OC PE"],
+  ["2027-04-10","AF BG CH EJ SD LM NK QO RI TP"],
+  ["2027-04-17","AL FD HR IT JN KC MS OB PG QE"],
+  ["2027-04-24","BL CM DE FQ GK HJ SI PA RN TO"],
+  ["2027-05-01","AC EB IG JD KS LT MH NP OF QR"],
+  ["2027-05-08","BJ CE DO FM GA HI SQ PL RK TN"],
+  ["2027-05-14","AT EH IF JR KB LS MD NC OG QP"]
+];
+let serieB2026Pairs=null;
+function serieBSeasonIndex(now){
+  if(openFootballSeason(now)!=="2026-27")return null;
+  if(!serieB2026Pairs){
+    const matches=serieB2026Rounds.flatMap(([date,codes],i)=>codes.split(" ").map(code=>({
+      round:"Matchday "+(i+1),date,team1:serieB2026Teams[code.charCodeAt(0)-65],team2:serieB2026Teams[code.charCodeAt(1)-65]
+    })));
+    serieB2026Pairs=openFootballIndex({matches},38);
+  }
+  return {season:"2026-27",total:38,pairs:serieB2026Pairs,expires:Infinity};
+}
 function refreshOpenFootballRounds(){
   if(openFootballPending)return openFootballPending;
   const now=Date.now();
@@ -2502,9 +2562,10 @@ function calendarHomeAway(fixture){
 }
 function supplementalMatchday(event,row,now=Date.now(),timing=null){
   const explicit=heroCompetitionId(event.competition);
-  const league=row?.id||explicit;
+  const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
+  const league=row?.id||explicit||(candidates.length===1&&candidates[0]===136?136:null);
   if(!league||(explicit&&explicit!==league))return null;
-  const index=openFootballRounds.get(league);
+  const index=league===136?serieBSeasonIndex(now):openFootballRounds.get(league);
   const start=row?.start??timing?.start;
   if(!index||index.expires<now||index.season!==openFootballSeason(now)||!Number.isFinite(start)||openFootballSeason(start)!==index.season)return null;
   const sides=getMatchSides(cleanPosterText(event.name));
@@ -2575,7 +2636,7 @@ function refreshHeroCalendar(){
           if(seen.has(fixtureKey))continue;seen.add(fixtureKey);
           for(const key of calendarEventKeys(fixture)){
             if(!records.has(key))records.set(key,[]);
-            records.get(key).push({id,start,detail:fixtureDetailFields(fixture),order:openFootballLeagues[id]?calendarHomeAway(fixture):null});
+            records.get(key).push({id,start,detail:fixtureDetailFields(fixture),order:(id===136||openFootballLeagues[id])?calendarHomeAway(fixture):null});
           }
           fixtures++;
           }
@@ -2716,7 +2777,7 @@ function leagueHeroForEvent(event,catalogOnly=false,req=null){
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
   if(catalogOnly&&!curatedHeroIds.has(id))return undefined;
-  if(mobileHeroIds.has(id)&&mobileHeroPilot(req))return ARTWORK_ORIGIN+(id===137?"/artwork/league-hero-mobile-v3/137.jpg":id===140?"/artwork/league-hero-mobile-v1/140.jpg":"/artwork/league-hero-mobile-v2/"+id+".jpg");
+  if(mobileHeroIds.has(id)&&mobileHeroPilot(req))return ARTWORK_ORIGIN+(id===137?"/artwork/league-hero-mobile-v3/137.jpg":id===140?"/artwork/league-hero-mobile-v1/140.jpg":([61,135,136].includes(id)?"/artwork/league-hero-mobile-v4/":"/artwork/league-hero-mobile-v2/")+id+".jpg");
   // Only replaced HERO images receive a fresh public cache key.
   if((id===2||id===15||id===137)&&curatedHeroIds.has(id))return ARTWORK_ORIGIN+"/artwork/league-hero-v6/"+id+".jpg";
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
@@ -2828,6 +2889,10 @@ function serveMobileHero(req,res,id){
 }
 app.get("/artwork/league-hero-mobile-v1/140.jpg",(req,res)=>serveMobileHero(req,res,140));
 app.get("/artwork/league-hero-mobile-v3/137.jpg",(req,res)=>serveMobileHero(req,res,137));
+app.get("/artwork/league-hero-mobile-v4/:id.jpg",(req,res)=>{
+ if(!/^(?:61|135|136)$/.test(req.params.id))return res.sendStatus(404);
+ return serveMobileHero(req,res,Number(req.params.id));
+});
 app.get("/artwork/league-hero-mobile-v2/:id.jpg",(req,res)=>{
  if(!/^\d{1,4}$/.test(req.params.id))return res.sendStatus(404);
  return serveMobileHero(req,res,Number(req.params.id));
