@@ -408,6 +408,8 @@ function getMatchSides(name = "") {
 // II/B/Reserves are an opponent attribute, not a blanket match exclusion.
 function isReserveTeamSide(value = "") {
   const n = normalize(value);
+  // Willem II is the senior club name, not a reserve-team suffix.
+  if(/^willem ii(?: tilburg)?$/.test(n))return false;
   return /\b(ii|iii|iv|b|reserves?|b team|team b|second team)\b/.test(n);
 }
 
@@ -701,7 +703,7 @@ function heroTeamKey(value){
   return names[t]||t;
 }
 function heroFixtureKey(name){
-  const sides=getMatchSides(cleanPosterText(name)).map(heroTeamKey);
+  const sides=getMatchSides(cleanPosterText(name)).map(openFootballTeamKey);
   return sides.length===2&&sides.every(Boolean)&&sides[0]!==sides[1]?sides.sort().join("|"):"";
 }
 function heroFixtureMatch(records,event){
@@ -2429,7 +2431,7 @@ function calendarEventKeys(fixture){
   const names=sides.map(side=>{
     const t=side.team||{};
     return [...new Set([t.displayName,t.shortDisplayName,t.name]
-      .filter(v=>typeof v==="string"&&v.trim()).map(calendarTeamKey).filter(Boolean))];
+      .filter(v=>typeof v==="string"&&v.trim()).map(openFootballTeamKey).filter(Boolean))];
   });
   return [...new Set(names[0].flatMap(a=>names[1].map(b=>calendarPair(a,b))).filter(Boolean))];
 }
@@ -2468,7 +2470,7 @@ function openFootballTeamKey(value){
     "sc cambuur":"cambuur","sc heerenveen":"heerenveen","telstar 1963":"telstar","willem ii tilburg":"willem ii",
     "academico viseu":"academico viseu","cd nacional":"nacional","cd santa clara":"santa clara",
     "estrela amadora":"estrela amadora","cs maritimo":"maritimo","gd estoril praia":"estoril","estoril praia":"estoril",
-    "sport lisboa e benfica":"benfica","sporting braga":"braga","sporting clube braga":"braga","sporting clube portugal":"sporting cp",
+    "sport lisboa e benfica":"benfica","sl benfica":"benfica","s l benfica":"benfica","nacional madeira":"nacional","cd nacional madeira":"nacional","sporting braga":"braga","sporting clube braga":"braga","sporting clube portugal":"sporting cp",
     "sporting lisbon":"sporting cp","vitoria guimaraes":"vitoria guimaraes","vitoria sc":"vitoria guimaraes"
   };
   return aliases[k]||k;
@@ -2672,23 +2674,7 @@ function refreshHeroCalendar(){
   heroCalendarPending=work;return work;
 }
 function calendarHeroForEvent(event){
-  const sides=getMatchSides(cleanPosterText(event.name));
-  if(sides.length!==2||sides.some(s=>unwanted(s)||isReserveTeamSide(s)))return null;
-  const key=calendarPair(...sides.map(calendarTeamKey));
-  if(!key)return null;
-  const now=Date.now(),timings=(event.timings||[]).filter(t=>Number.isFinite(t?.start));
-  const matches=[];
-  for(const entry of heroCalendarCache.values()){
-    if(entry.expires<now)continue;
-    for(const row of entry.records.get(key)||[]){
-      const matching=timings.length
-        ?timings.some(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||Math.abs(t.start-row.start)<=2*60*60*1000))
-        :row.start>=now-4*60*60*1000&&dayKey(row.start)<=dayKey(now+7*86400000);
-      if(matching)matches.push(row.id);
-    }
-  }
-  const ids=[...new Set(matches)];
-  return ids.length===1?ids[0]:null;
+  return detailCalendarMatch(event)?.id??null;
 }
 
  // Optional detail-only enrichment. Never fetch data or alter catalog/stream selection here.
@@ -2712,20 +2698,21 @@ function fixtureDetailFields(fixture){
 function detailCalendarMatch(event){
   const sides=getMatchSides(cleanPosterText(event.name));
   if(sides.length!==2||sides.some(x=>unwanted(x)||isReserveTeamSide(x)))return null;
-  const key=calendarPair(...sides.map(calendarTeamKey));if(!key)return null;
+  const key=calendarPair(...sides.map(openFootballTeamKey));if(!key)return null;
   const explicit=heroCompetitionId(event.competition);
   const candidates=[...new Set((event.heroCompetitionIds||[]).filter(id=>heroLeagues[id]))];
   const league=explicit||(candidates.length===1?candidates[0]:null);
   const now=Date.now(),timings=(event.timings||[]).filter(t=>t&&timeVisible(t,now)&&Number.isFinite(t.start));
-  // Do not guess the fixture if both competition and date are unknown.
-  if(!timings.length&&!league)return null;
+  // An undated provider event can be enriched only from a unique nearby
+  // calendar fixture matching both canonical opponents. Never guess a date.
   const matches=new Map();
   for(const entry of heroCalendarCache.values()){
     if(entry.expires<now)continue;
     for(const row of entry.records.get(key)||[]){
       if(league&&league!==row.id)continue;
       if(timings.length&&!timings.every(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||!row.detail?.precise||Math.abs(t.start-row.start)<=2*60*60*1000)))continue;
-      if(!timings.length&&row.start<now-4*60*60*1000)continue;
+      if(!timings.length&&(row.start<now-4*60*60*1000||dayKey(row.start)>dayKey(now+7*86400000)))continue;
+      if(!league&&candidates.length>1&&!candidates.includes(row.id))continue;
       matches.set(row.id+":"+row.start,row);
     }
   }
@@ -2746,7 +2733,12 @@ function footballDetailDescription(event,now=Date.now(),mobile=false){
   const fallback=event.description||"⚽ "+event.name;
   if((event.sport||"football")!=="football")return fallback;
   try{
-    const row=detailCalendarMatch(event);
+    let row=detailCalendarMatch(event);
+    // Do not publish calendar facts if independent league evidence contradicts an undated match.
+    if(row&&!heroCompetitionId(event.competition)&&!(event.heroCompetitionIds||[]).length){
+      const es=easySportsHeroForEvent(event,false);
+      if(es&&es!==row.id)row=null;
+    }
     const timings=(event.timings||[]).filter(t=>t&&timeVisible(t,now)&&Number.isFinite(t.start));
     const t=pickDisplayTiming(event,now);
     const consistent=t&&timings.every(x=>dayKey(x.start)===dayKey(t.start)&&(!x.precise||!t.precise||Math.abs(x.start-t.start)<=15*60*1000));
@@ -3312,7 +3304,7 @@ app.get(
       // or additional network lookups on the catalog path.
       const metas=events.map(event=>{
         const meta=eventToMeta(event);
-        const background=meta.landscapePoster ? leagueHeroForEvent(event,true,req) : undefined;
+        const background=leagueHeroForEvent(event,true,req);
         return {...meta, ...(background ? {background} : {})};
       });
       res.json({metas});
