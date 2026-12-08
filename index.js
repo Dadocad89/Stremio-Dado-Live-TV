@@ -715,7 +715,7 @@ function heroFixtureRecords(records,event){
   return (records.get(key)||[]).filter(r=>{
     if(!timeVisible(r.timing,now))return false;
     if(!Number.isFinite(r.timing?.start))return true;
-    if(!evidence.length)return r.timing.start>=now-4*60*60*1000&&dayKey(r.timing.start)<=dayKey(now+7*86400000);
+    if(!evidence.length)return (r.timing.precise?r.timing.start>=now-4*60*60*1000:dayKey(r.timing.start)>=dayKey(now))&&dayKey(r.timing.start)<=dayKey(now+7*86400000);
     return evidence.some(t=>dayKey(t.start)===dayKey(r.timing.start)&&(!t.precise||!r.timing.precise||Math.abs(t.start-r.timing.start)<=2*60*60*1000));
   });
 }
@@ -2743,7 +2743,7 @@ function detailCalendarMatch(event){
       // When precise kickoff evidence exists, require at least one such source to agree.
       const evidence=timings.some(t=>t.precise)?timings.filter(t=>t.precise):timings;
       if(evidence.length&&!evidence.some(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||!row.detail?.precise||Math.abs(t.start-row.start)<=2*60*60*1000)))continue;
-      if(!timings.length&&(row.start<now-4*60*60*1000||dayKey(row.start)>dayKey(now+7*86400000)))continue;
+      if(!timings.length&&((row.detail?.precise?row.start<now-4*60*60*1000:dayKey(row.start)<dayKey(now))||dayKey(row.start)>dayKey(now+7*86400000)))continue;
       if(!league&&candidates.length>1&&!candidates.includes(row.id))continue;
       matches.set(row.id+":"+row.start,row);
     }
@@ -2775,12 +2775,13 @@ function footballDetailDescription(event,now=Date.now(),mobile=false){
     const t=pickDisplayTiming(event,now);
     const consistent=t&&timings.every(x=>dayKey(x.start)===dayKey(t.start)&&(!x.precise||!t.precise||Math.abs(x.start-t.start)<=15*60*1000));
     // ESPN calendar time is preferred only for a uniquely matched fixture.
-    const esTiming=row?null:easySportsDetailTiming(event);
+    const esTiming=row?.detail?.precise?null:easySportsDetailTiming(event);
     const providerTiming=consistent?t:null;
     // Prefer a confirmed kickoff to a date-only record from another source.
     const chosen=providerTiming?.precise?providerTiming:(esTiming?.precise?esTiming:providerTiming||esTiming);
-    const start=row?.start??chosen?.start??null;
-    const precise=row?.detail?.precise===true||(!row&&chosen?.precise===true);
+    const usePreciseFallback=!!(row&&!row.detail?.precise&&chosen?.precise&&dayKey(chosen.start)===dayKey(row.start));
+    const start=usePreciseFallback?chosen.start:row?.start??chosen?.start??null;
+    const precise=row?.detail?.precise===true||usePreciseFallback||(!row&&chosen?.precise===true);
     const lines=[];
     if(Number.isFinite(start)){
       const date=new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(start);
@@ -3452,17 +3453,17 @@ app.get(
       }
 
 
-      // A cold calendar refresh can briefly leave the first detail request without metadata.
-      // Reuse the in-flight refresh, with a strict wait budget only on unresolved football details.
-      if(event.sport==="football"&&!detailCalendarMatch(event)&&heroCalendarPending){
-        let timer;
-        try{await Promise.race([heroCalendarPending.catch(()=>{}),new Promise(resolve=>{timer=setTimeout(resolve,900);})]);}finally{clearTimeout(timer);}
-      }
       // Resolve links while the selected live event's detail page opens.
       // Keep the 15-second stream TTL and share the same in-flight request.
       if(event.timings.some(t=>["current","live-undated","catalog-undated"].includes(timeDecision(t)))){
         const cacheId=profileKey()+":"+req.params.id;
         setImmediate(()=>getCachedStreams(cacheId,event).catch(()=>{}));
+      }
+      // A cold calendar refresh can briefly leave the first detail request without metadata.
+      // Reuse the in-flight refresh, with a strict wait budget only on unresolved football details.
+      if(event.sport==="football"&&!detailCalendarMatch(event)&&heroCalendarPending){
+        let timer;
+        try{await Promise.race([heroCalendarPending.catch(()=>{}),new Promise(resolve=>{timer=setTimeout(resolve,900);})]);}finally{clearTimeout(timer);}
       }
       res.json({
 
