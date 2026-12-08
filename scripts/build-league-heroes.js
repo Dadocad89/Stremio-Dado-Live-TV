@@ -125,8 +125,9 @@ async function buildMobileHeroes(ids){
      const meta=await sharp(source).metadata();
      const height=meta.height, width=Math.round(height*4/5);
      if(!height||width>meta.width||width<1)throw Error("invalid mobile crop");
-     // Preserve approved crops; calibrate these three logo centers from mobile screenshots.
-     const anchor=({61:0.676,135:0.670,136:0.668})[id]??0.69;
+     // Preserve approved crops; calibrate logo centers from mobile screenshots.
+     // Champions screenshot: center was about 29px right on a 698px display.
+     const anchor=({2:0.709,61:0.676,135:0.670,136:0.668})[id]??0.69;
      const left=Math.max(0,Math.min(meta.width-width,Math.round(meta.width*anchor-width/2)));
      const result=await sharp(source).extract({left,top:0,width,height})
        .jpeg({quality:90,chromaSubsampling:"4:4:4",mozjpeg:true}).toBuffer();

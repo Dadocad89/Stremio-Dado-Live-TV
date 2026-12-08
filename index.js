@@ -706,16 +706,21 @@ function heroFixtureKey(name){
   const sides=getMatchSides(cleanPosterText(name)).map(openFootballTeamKey);
   return sides.length===2&&sides.every(Boolean)&&sides[0]!==sides[1]?sides.sort().join("|"):"";
 }
-function heroFixtureMatch(records,event){
+function heroFixtureRecords(records,event){
   const key=heroFixtureKey(event.name);
-  if(!key)return null;
-  const target=(event.timings||[]).filter(t=>Number.isFinite(t?.start));
-  const matches=(records.get(key)||[]).filter(r=>{
-    if(!timeVisible(r.timing))return false;
-    if(!target.length||!Number.isFinite(r.timing?.start))return true;
-    return target.some(t=>dayKey(t.start)===dayKey(r.timing.start)&&(!t.precise||!r.timing.precise||Math.abs(t.start-r.timing.start)<=2*60*60*1000));
+  if(!key)return [];
+  const now=Date.now();
+  const target=(event.timings||[]).filter(t=>Number.isFinite(t?.start)&&timeVisible(t,now));
+  const evidence=target.some(t=>t.precise)?target.filter(t=>t.precise):target;
+  return (records.get(key)||[]).filter(r=>{
+    if(!timeVisible(r.timing,now))return false;
+    if(!Number.isFinite(r.timing?.start))return true;
+    if(!evidence.length)return r.timing.start>=now-4*60*60*1000&&dayKey(r.timing.start)<=dayKey(now+7*86400000);
+    return evidence.some(t=>dayKey(t.start)===dayKey(r.timing.start)&&(!t.precise||!r.timing.precise||Math.abs(t.start-r.timing.start)<=2*60*60*1000));
   });
-  const ids=[...new Set(matches.flatMap(r=>r.ids))];
+}
+function heroFixtureMatch(records,event){
+  const ids=[...new Set(heroFixtureRecords(records,event).flatMap(r=>r.ids))];
   return ids.length===1?ids[0]:null;
 }
 function refreshEasySportsHeroIndex(base){
@@ -761,6 +766,24 @@ function easySportsHeroForEvent(event,refresh=true){
   const cached=esHeroIndexes.get(base);
   if(refresh&&(!cached||cached.expires<Date.now()))void refreshEasySportsHeroIndex(base).catch(()=>{});
   return cached&&cached.expires+10*60*1000>Date.now()?heroFixtureMatch(cached.records,event):null;
+}
+
+// Use the existing auxiliary EasySports fixture index as a metadata-only fallback.
+// A unique day and competition are required; disagreeing kickoffs remain unconfirmed.
+function easySportsDetailTiming(event){
+  const base=sourceEnabled("es")?easySportsBase():null;
+  const cached=base&&esHeroIndexes.get(base);
+  if(!cached||cached.expires+10*60*1000<=Date.now())return null;
+  const rows=heroFixtureRecords(cached.records,event);
+  const explicit=heroCompetitionId(event.competition);
+  const candidates=[...new Set(event.heroCompetitionIds||[])];
+  const matching=rows.filter(r=>explicit?r.ids.includes(explicit):!candidates.length||r.ids.some(id=>candidates.includes(id)));
+  const leagues=[...new Set(matching.flatMap(r=>r.ids).filter(id=>explicit?id===explicit:!candidates.length||candidates.includes(id)))];
+  const timings=matching.map(r=>r.timing).filter(t=>Number.isFinite(t?.start));
+  if(leagues.length!==1||!timings.length||new Set(timings.map(t=>dayKey(t.start))).size!==1)return null;
+  const precise=timings.filter(t=>t.precise).sort((a,b)=>a.start-b.start);
+  if(precise.length&&precise[precise.length-1].start-precise[0].start<=15*60*1000)return precise[0];
+  return {...timings[0],precise:false};
 }
 
 // Prefer real StremVerse posters, then EasySports and Highfly artwork.
@@ -2122,7 +2145,7 @@ function loginAllowed(req){
 // Public entry points and image assets only. All other paths are denied by default.
 app.use(accessAsync(async(req,res,next)=>{
   const path=req.path;
-  if(((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/league-hero-mobile-v1/140.jpg"||path==="/artwork/league-hero-mobile-v3/137.jpg"||/^\/artwork\/league-hero-mobile-v4\/(?:61|135|136)\.jpg$/.test(path)||/^\/artwork\/league-hero-mobile-v2\/\d{1,4}\.jpg$/.test(path)))||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15|137)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
+  if(((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/league-hero-mobile-v5/2.jpg"||path==="/artwork/league-hero-mobile-v1/140.jpg"||path==="/artwork/league-hero-mobile-v3/137.jpg"||/^\/artwork\/league-hero-mobile-v4\/(?:61|135|136)\.jpg$/.test(path)||/^\/artwork\/league-hero-mobile-v2\/\d{1,4}\.jpg$/.test(path)))||path==="/logo.png"||((req.method==="GET"||req.method==="HEAD")&&(path==="/artwork/hero-preview-v2.jpg"||path==="/artwork/hero-preview-v3.jpg"||path==="/artwork/hero-preview-v4.jpg"))||((req.method==="GET"||req.method==="HEAD")&&(/^\/artwork\/league-hero-v[12345]\/\d{1,4}\.jpg$/.test(path)||/^\/artwork\/league-hero-v6\/(?:2|15|137)\.jpg$/.test(path)))||/^\/artwork\/v[1-6]\/[a-f0-9]+\.jpg$/.test(path))return next();
   res.set("Cache-Control","no-store");res.set("Referrer-Policy","no-referrer");
   if(!accessReady())return accessFail(res);
   if(path==="/"&&req.method==="GET")return res.redirect("/configure");
@@ -2447,6 +2470,12 @@ function openFootballSeason(now){
 function openFootballTeamKey(value){
   const k=calendarTeamKey(value);
   const aliases={
+    // Exact cross-provider names, including local-language UEFA club names.
+    "sk slavia praha":"slavia prague","sk slavia prague":"slavia prague","slavia praha":"slavia prague","slavia prag":"slavia prague","sk slavia prag":"slavia prague",
+    "brugge kv":"brugge","kv brugge":"brugge","bruges":"brugge","bruges kv":"brugge","club brugge kv":"brugge",
+    "bayern muenchen":"bayern","bayern munich":"bayern","bayern munchen":"bayern",
+    "fk bodo glimt":"bodo glimt","bodo glimt fk":"bodo glimt","fk qarabag":"qarabag","qarabag fk":"qarabag","qarabag agdam":"qarabag",
+    "olympiakos":"olympiacos","olympiacos piraeus":"olympiacos","olympiakos piraeus":"olympiacos",
     "afc bournemouth":"bournemouth","brighton hove albion":"brighton","brighton and hove albion":"brighton",
     "newcastle united":"newcastle","tottenham hotspur":"tottenham","sunderland afc":"sunderland","hull city afc":"hull city",
     "bologna 1909":"bologna","como 1907":"como","genoa cfc":"genoa","parma 1913":"parma",
@@ -2710,7 +2739,10 @@ function detailCalendarMatch(event){
     if(entry.expires<now)continue;
     for(const row of entry.records.get(key)||[]){
       if(league&&league!==row.id)continue;
-      if(timings.length&&!timings.every(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||!row.detail?.precise||Math.abs(t.start-row.start)<=2*60*60*1000)))continue;
+      // A single inconsistent provider must not veto an otherwise unique, corroborated fixture.
+      // When precise kickoff evidence exists, require at least one such source to agree.
+      const evidence=timings.some(t=>t.precise)?timings.filter(t=>t.precise):timings;
+      if(evidence.length&&!evidence.some(t=>dayKey(t.start)===dayKey(row.start)&&(!t.precise||!row.detail?.precise||Math.abs(t.start-row.start)<=2*60*60*1000)))continue;
       if(!timings.length&&(row.start<now-4*60*60*1000||dayKey(row.start)>dayKey(now+7*86400000)))continue;
       if(!league&&candidates.length>1&&!candidates.includes(row.id))continue;
       matches.set(row.id+":"+row.start,row);
@@ -2743,8 +2775,12 @@ function footballDetailDescription(event,now=Date.now(),mobile=false){
     const t=pickDisplayTiming(event,now);
     const consistent=t&&timings.every(x=>dayKey(x.start)===dayKey(t.start)&&(!x.precise||!t.precise||Math.abs(x.start-t.start)<=15*60*1000));
     // ESPN calendar time is preferred only for a uniquely matched fixture.
-    const start=row?.start??(consistent?t.start:null);
-    const precise=row?.detail?.precise===true||(!row&&consistent&&t.precise);
+    const esTiming=row?null:easySportsDetailTiming(event);
+    const providerTiming=consistent?t:null;
+    // Prefer a confirmed kickoff to a date-only record from another source.
+    const chosen=providerTiming?.precise?providerTiming:(esTiming?.precise?esTiming:providerTiming||esTiming);
+    const start=row?.start??chosen?.start??null;
+    const precise=row?.detail?.precise===true||(!row&&chosen?.precise===true);
     const lines=[];
     if(Number.isFinite(start)){
       const date=new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(start);
@@ -2752,7 +2788,7 @@ function footballDetailDescription(event,now=Date.now(),mobile=false){
       lines.push(precise?"Calcio d'inizio: "+new Intl.DateTimeFormat("it-IT",{timeZone:"Europe/Rome",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(start):"Orario da confermare");
     }
     const d=row?.detail;
-    const extra=supplementalMatchday(event,row,now,consistent?t:null);
+    const extra=supplementalMatchday(event,row,now,chosen);
     const round=d?.round||extra?.round;
     const stage=[d?.phase,round?round+"ª giornata":"",extra?.half||"",footballMatchFormat(row)].filter(Boolean).join(" · ");
     if(stage)lines.push(stage);
@@ -2787,7 +2823,7 @@ function leagueHeroForEvent(event,catalogOnly=false,req=null){
     console.log("HERO_MATCH",JSON.stringify({name:String(event.name||"").slice(0,120),competition:explicit,candidates,fromCalendar,fromEasySports,id:id||null,timings:(event.timings||[]).filter(t=>Number.isFinite(t?.start)).map(t=>({date:dayKey(t.start),precise:!!t.precise})),providers:(event.providers||[]).map(p=>p.source)}));
   }
   if(catalogOnly&&!curatedHeroIds.has(id))return undefined;
-  if(mobileHeroIds.has(id)&&mobileHeroPilot(req))return ARTWORK_ORIGIN+(id===137?"/artwork/league-hero-mobile-v3/137.jpg":id===140?"/artwork/league-hero-mobile-v1/140.jpg":([61,135,136].includes(id)?"/artwork/league-hero-mobile-v4/":"/artwork/league-hero-mobile-v2/")+id+".jpg");
+  if(mobileHeroIds.has(id)&&mobileHeroPilot(req))return ARTWORK_ORIGIN+(id===2?"/artwork/league-hero-mobile-v5/2.jpg":id===137?"/artwork/league-hero-mobile-v3/137.jpg":id===140?"/artwork/league-hero-mobile-v1/140.jpg":([61,135,136].includes(id)?"/artwork/league-hero-mobile-v4/":"/artwork/league-hero-mobile-v2/")+id+".jpg");
   // Only replaced HERO images receive a fresh public cache key.
   if((id===2||id===15||id===137)&&curatedHeroIds.has(id))return ARTWORK_ORIGIN+"/artwork/league-hero-v6/"+id+".jpg";
   return heroLeagues[id] ? ARTWORK_ORIGIN+"/artwork/league-hero-v"+(fastHeroIds.has(id)?5:curatedHeroIds.has(id)?4:2)+"/"+id+".jpg" : undefined;
@@ -2897,6 +2933,7 @@ function serveMobileHero(req,res,id){
    if(err&&!res.headersSent)return fallback();
  });
 }
+app.get("/artwork/league-hero-mobile-v5/2.jpg",(req,res)=>serveMobileHero(req,res,2));
 app.get("/artwork/league-hero-mobile-v1/140.jpg",(req,res)=>serveMobileHero(req,res,140));
 app.get("/artwork/league-hero-mobile-v3/137.jpg",(req,res)=>serveMobileHero(req,res,137));
 app.get("/artwork/league-hero-mobile-v4/:id.jpg",(req,res)=>{
@@ -3119,7 +3156,7 @@ const manifest = {
     "community.stremio.live.football.test",
 
   version:
-    "3.5.8",
+    "3.5.9",
 
   name:
     "Dado Live TV",
@@ -3305,7 +3342,7 @@ app.get(
       const metas=events.map(event=>{
         const meta=eventToMeta(event);
         const background=leagueHeroForEvent(event,true,req);
-        return {...meta, ...(background ? {background} : {})};
+        return {...meta, description:footballDetailDescription(event,Date.now(),mobileHeroPilot(req)), ...(background ? {background} : {})};
       });
       res.json({metas});
 
@@ -3378,6 +3415,12 @@ async function findEvent(id) {
 
   const exact=events.find(event=>event.key===key);
   if(exact)return exact;
+  // Normalize old two-opponent IDs after an alias update without losing cached cards.
+  if(sport==="football"&&!key.startsWith("reserve:")&&key.split("|").length===2){
+    const migrated=calendarPair(...key.split("|").map(openFootballTeamKey));
+    const matching=events.filter(event=>event.key===migrated);
+    if(matching.length===1)return matching[0];
+  }
   // Old cached football cards may still carry the previous key. Resolve
   // only an unambiguous match; never select a random fixture.
   const legacy=events.filter(event=>event.sport==="football"&&event.legacyKeys?.includes(key));
@@ -3409,6 +3452,12 @@ app.get(
       }
 
 
+      // A cold calendar refresh can briefly leave the first detail request without metadata.
+      // Reuse the in-flight refresh, with a strict wait budget only on unresolved football details.
+      if(event.sport==="football"&&!detailCalendarMatch(event)&&heroCalendarPending){
+        let timer;
+        try{await Promise.race([heroCalendarPending.catch(()=>{}),new Promise(resolve=>{timer=setTimeout(resolve,900);})]);}finally{clearTimeout(timer);}
+      }
       // Resolve links while the selected live event's detail page opens.
       // Keep the 15-second stream TTL and share the same in-flight request.
       if(event.timings.some(t=>["current","live-undated","catalog-undated"].includes(timeDecision(t)))){
